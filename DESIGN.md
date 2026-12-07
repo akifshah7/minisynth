@@ -41,6 +41,7 @@ Almost nothing here is built yet; [FEATURES.md](FEATURES.md) tracks what is. The
 - **The engine knows nothing about SDL.** It takes a song and a sample position and fills a buffer. Live playback, WAV rendering and the tests all call the same function.
 - **The instrument is one self-contained object.** It owns its patch and its voices and turns a list of notes into samples. Nothing about the patch or the voice pool is global. A second instrument later is a second object whose output is summed with the first.
 - **The piano roll edits a list of notes it is given.** It does not reach into the song for "the" note list.
+- **The piano roll is drawn into a picture in memory.** The window only copies that picture to the screen, and is the one part that uses SDL. The tests look at the picture and need no window.
 - **A master level with headroom** sits after the instrument, so 16 voices at full velocity stay inside the output range.
 
 ### Window side and audio side
@@ -180,6 +181,11 @@ There is no sound card and no test library. The sound is checked by measuring sa
 
 - **WAV writer**: write a file into `scratch/`, read the header and samples back by hand, compare with what went in.
 - **Tune file**: load-then-save gives the same bytes; each kind of bad line is rejected with its line number.
+
+### Window
+
+- **Piano roll**: draw into memory and check pixels: each note where its start, length and pitch put it, and nothing else in a note's colour.
+- **The window itself**: opened and closed under SDL's dummy video driver, which needs no screen. That what is on the screen is the picture is checked by hand, with a screenshot under `xvfb-run`.
 
 ### What the tests cannot say
 

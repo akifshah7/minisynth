@@ -23,6 +23,12 @@ bool parse_note(const std::string& name, int& note) {
     return true;
 }
 
+std::string note_name(int note) {
+    if (note < kLowestNote || note > kHighestNote) return "";
+    static const char* const kNames[] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+    return kNames[note % 12] + std::to_string(note / 12 - 1);
+}
+
 double note_hz(int note) {
     return 440.0 * std::pow(2.0, (note - 69) / 12.0);
 }

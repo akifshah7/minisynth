@@ -7,11 +7,18 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 add_compile_options(-Wall -Wextra)
 
-add_library(minisynth_core STATIC src/cli.cpp src/envelope.cpp src/measure.cpp src/note.cpp src/number.cpp src/oscillator.cpp src/render.cpp src/tone.cpp src/tune.cpp src/wav.cpp)
+add_library(minisynth_core STATIC src/cli.cpp src/envelope.cpp src/measure.cpp src/note.cpp src/number.cpp src/oscillator.cpp src/render.cpp src/roll.cpp src/tone.cpp src/tune.cpp src/wav.cpp)
 target_include_directories(minisynth_core PUBLIC src)
 
+# The window is the only part that uses SDL, so everything else can be built
+# and tested without it.
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(SDL2 REQUIRED IMPORTED_TARGET sdl2)
+add_library(minisynth_window STATIC src/window.cpp)
+target_link_libraries(minisynth_window PUBLIC minisynth_core PRIVATE PkgConfig::SDL2)
+
 add_executable(minisynth src/main.cpp)
-target_link_libraries(minisynth PRIVATE minisynth_core)
+target_link_libraries(minisynth PRIVATE minisynth_core minisynth_window)
 
 enable_testing()
 
@@ -39,6 +46,16 @@ add_test(NAME oscillator COMMAND test_oscillator)
 add_executable(test_tune tests/test_tune.cpp)
 target_link_libraries(test_tune PRIVATE minisynth_core)
 add_test(NAME tune COMMAND test_tune)
+
+add_executable(test_roll tests/test_roll.cpp)
+target_link_libraries(test_roll PRIVATE minisynth_core)
+add_test(NAME roll COMMAND test_roll)
+
+add_executable(test_window tests/test_window.cpp)
+target_link_libraries(test_window PRIVATE minisynth_window PkgConfig::SDL2)
+add_test(NAME window COMMAND test_window)
+# A window that fails to close would wait for ever.
+set_tests_properties(window PROPERTIES TIMEOUT 60)
 
 add_executable(test_cli tests/test_cli.cpp)
 target_link_libraries(test_cli PRIVATE minisynth_core)

@@ -31,6 +31,19 @@ void test_note_numbers() {
     CHECK(number_of("B3") + 1 == number_of("C4"));
 }
 
+void test_names_of_note_numbers() {
+    CHECK(note_name(69) == "A4");
+    CHECK(note_name(60) == "C4");
+    CHECK(note_name(49) == "C#3");
+    CHECK(note_name(12) == "C0");
+    CHECK(note_name(131) == "B9");
+    // Every note has the name that reads back as its number.
+    for (int note = kLowestNote; note <= kHighestNote; ++note) {
+        CHECK(number_of(note_name(note)) == note);
+    }
+    for (int outside : {-1, 0, 11, 132, 1000}) CHECK(note_name(outside).empty());
+}
+
 void test_not_note_names() {
     for (const char* bad : {"",    "A",    "4",   "#4",   "A#",  "H4",  "a4",  "c#3", "Bb3",
                             "Db4", "E#4",  "B#3", "C##4", "A44", "C10", "A-1", "A4 ", " A4",
@@ -68,6 +81,7 @@ void test_pitches() {
 
 int main() {
     test_note_numbers();
+    test_names_of_note_numbers();
     test_not_note_names();
     test_pitches();
     return check_result();

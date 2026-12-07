@@ -1150,6 +1150,162 @@ void test_render_refuses_a_bad_tune_and_writes_nothing(const std::string& path,
     CHECK(!std::filesystem::exists(path));
 }
 
+// Stands in for the window: notes what `open` asked it to show, and opens
+// nothing.
+struct FakeWindow {
+    int times = 0;
+    Tune tune;
+    std::string title;
+    std::string fail_with;  // if not empty, there is no window to be had
+    std::vector<TuneNote> clicked;  // notes it says were added once it is open
+    std::vector<std::pair<TuneNote, TuneNote>> dragged;  // and notes it then says were moved
+    std::vector<std::pair<TuneNote, TuneNote>> pulled;   // and notes it then says were stretched
+    std::vector<std::pair<TuneNote, std::size_t>> removed;  // and notes it then says were deleted
+
+    Run run(const std::vector<std::string>& args) {
+        std::ostringstream out;
+        std::ostringstream err;
+        const ShowTune show = [this](const Tune& shown, const std::string& shown_title,
+                                     const WindowEvents& events, std::string& error) {
+            ++times;
+            tune = shown;
+            title = shown_title;
+            if (fail_with.empty()) {
+                events.opened();
+                for (const TuneNote& note : clicked) events.note_added(note);
+                for (const auto& [from, to] : dragged) events.note_moved(from, to);
+                for (const auto& [from, to] : pulled) events.note_stretched(from, to);
+                for (const auto& [note, left] : removed) events.note_deleted(note, left);
+                return true;
+            }
+            error = fail_with;
+            return false;
+        };
+        const int code = run_command_line(args, out, err, show);
+        return {code, out.str(), err.str()};
+    }
+};
+
+void test_open_shows_the_tune_in_a_window(const std::string& tune_path) {
+    const std::string scale = std::string(TUNES_DIR) + "/scale.txt";
+    FakeWindow window;
+    const Run r = window.run({"open", scale});
+    CHECK(r.code == 0);
+    CHECK(r.err.empty());
+    CHECK(r.out == "showing " + scale +
+                       ": 8 notes, 2 bars at 120 beats per minute; click on the grid to add a note, "
+                       "drag a note to move it or its right edge to stretch it, right-click a note to delete "
+                       "it, close the window or press Escape to quit\n");
+    CHECK(window.times == 1);
+    CHECK(window.title == "minisynth - " + scale);
+    CHECK(window.tune.bars == 2);
+    CHECK(window.tune.notes.size() == 8);
+    if (window.tune.notes.size() == 8) {
+        CHECK(window.tune.notes[0].start == 0 && window.tune.notes[0].pitch == 60);
+        CHECK(window.tune.notes[7].start == 672 && window.tune.notes[7].pitch == 72);
+    }
+
+    // A note added in the window is printed as the line of a tune file it
+    // would be, after the line that says the window is open.
+    FakeWindow clicking;
+    clicking.clicked = {{504, 24, 74, 0.8, 0}, {0, 24, 49, 0.8, 0}, {744, 24, 131, 0.8, 0}};
+    const Run clicks = clicking.run({"open", scale});
+    CHECK(clicks.code == 0);
+    CHECK(clicks.err.empty());
+    CHECK(clicks.out == r.out + "added note 504 24 D5 0.8\nadded note 0 24 C#3 0.8\nadded note 744 24 B9 0.8\n");
+
+    // A note moved in the window is printed as the line it was and the line
+    // it is now.
+    FakeWindow dragging;
+    dragging.clicked = {{504, 24, 74, 0.8, 0}};
+    dragging.dragged = {{{504, 24, 74, 0.8, 0}, {552, 24, 70, 0.8, 0}}, {{0, 96, 60, 0.5, 14}, {672, 96, 12, 0.5, 14}}};
+    const Run drags = dragging.run({"open", scale});
+    CHECK(drags.code == 0);
+    CHECK(drags.err.empty());
+    CHECK(drags.out == r.out + "added note 504 24 D5 0.8\n"
+                               "moved note 504 24 D5 0.8 to note 552 24 A#4 0.8\n"
+                               "moved note 0 96 C4 0.5 to note 672 96 C0 0.5\n");
+
+    // And a note stretched in the window likewise.
+    FakeWindow pulling;
+    pulling.pulled = {{{552, 24, 70, 0.8, 0}, {552, 96, 70, 0.8, 0}}, {{480, 96, 69, 0.5, 19}, {480, 24, 69, 0.5, 19}}};
+    const Run pulls = pulling.run({"open", scale});
+    CHECK(pulls.code == 0);
+    CHECK(pulls.err.empty());
+    CHECK(pulls.out == r.out + "stretched note 552 24 A#4 0.8 to note 552 96 A#4 0.8\n"
+                               "stretched note 480 96 A4 0.5 to note 480 24 A4 0.5\n");
+
+    // A note deleted in the window is printed as the line it was, with the
+    // number of notes the window says are left.
+    FakeWindow removing;
+    removing.removed = {{{552, 96, 70, 0.8, 0}, 8}, {{0, 96, 60, 0.5, 14}, 1}, {{672, 96, 72, 0.5, 21}, 0}};
+    const Run removes = removing.run({"open", scale});
+    CHECK(removes.code == 0);
+    CHECK(removes.err.empty());
+    CHECK(removes.out == r.out + "deleted note 552 96 A#4 0.8, 8 notes left\n"
+                                 "deleted note 0 96 C4 0.5, 1 note left\n"
+                                 "deleted note 672 96 C5 0.5, 0 notes left\n");
+
+    // A tune that cannot be played, with 17 notes at once, can be looked at.
+    std::string crowded = "minisynth 1\ntempo 90\nbars 1\ninstrument\n";
+    for (int k = 0; k < 17; ++k) crowded += "  note 0 96 C4 0.05\n";
+    write_text(tune_path, crowded + "end\n");
+    CHECK(run({"render", tune_path, tune_path + ".wav"}).code == 1);
+    FakeWindow crowded_window;
+    const Run many = crowded_window.run({"open", tune_path});
+    CHECK(many.code == 0);
+    CHECK(has(many, "17 notes, 1 bar at 90 beats per minute"));
+    CHECK(crowded_window.tune.notes.size() == 17);
+    CHECK(!std::filesystem::exists(tune_path + ".wav"));
+    std::filesystem::remove(tune_path);
+
+    const std::string usage = run({"bogus"}).err;
+    CHECK(usage.find("minisynth open <tune.txt>") != std::string::npos);
+    CHECK(usage.find("a click on the grid adds") != std::string::npos);
+    CHECK(usage.find("dragging a note moves it") != std::string::npos);
+    CHECK(usage.find("dragging its right edge stretches it") != std::string::npos);
+    CHECK(usage.find("click on it deletes it") != std::string::npos);
+}
+
+void test_open_refuses_what_it_cannot_show(const std::string& tune_path, const std::string& dir) {
+    // A bad tune is refused with its line before any window is opened.
+    write_text(tune_path, "minisynth 1\ntempo 120\nbars 2\ninstrument\n  note 0 96 H4 0.8\nend\n");
+    FakeWindow window;
+    Run r = window.run({"open", tune_path});
+    CHECK(r.code == 1);
+    CHECK(r.out.empty());
+    CHECK(r.err.find("could not read " + tune_path + ": line 5: the pitch of a note") != std::string::npos);
+    std::filesystem::remove(tune_path);
+    r = window.run({"open", dir + "/no-such-tune.txt"});
+    CHECK(r.code == 1);
+    CHECK(r.err.find("could not read " + dir + "/no-such-tune.txt") != std::string::npos);
+    r = window.run({"open", dir});
+    CHECK(r.code == 1);
+    CHECK(r.err.find("could not read " + dir) != std::string::npos);
+
+    // It takes the tune file and nothing else.
+    const std::string scale = std::string(TUNES_DIR) + "/scale.txt";
+    r = window.run({"open"});
+    CHECK(r.code == 2);
+    CHECK(r.err.find("usage") != std::string::npos);
+    r = window.run({"open", scale, "extra"});
+    CHECK(r.code == 2);
+    CHECK(r.err.find("usage") != std::string::npos);
+    CHECK(window.times == 0);
+
+    // Where no window can be opened it says why.
+    window.fail_with = "no screen";
+    r = window.run({"open", scale});
+    CHECK(r.code == 1);
+    CHECK(r.err == "minisynth: could not open a window: no screen\n");
+    CHECK(r.out.empty());  // it does not say it is showing what it is not
+    CHECK(window.times == 1);
+    // The command line alone, as the other tests run it, has no window.
+    r = run({"open", scale});
+    CHECK(r.code == 1);
+    CHECK(r.err == "minisynth: could not open a window: this program has none\n");
+}
+
 void test_wrong_arguments(const std::string& path) {
     CHECK(run({"sine"}).code == 2);
     CHECK(run({"sine", path, "440", "1", "0.5", "48000", "extra"}).code == 2);
@@ -1209,6 +1365,8 @@ int main() {
     test_render_cuts_a_note_off_at_the_end_of_the_loop(path, other_path, tune_path);
     std::filesystem::remove(path);
     test_render_refuses_a_bad_tune_and_writes_nothing(path, tune_path, dir);
+    test_open_shows_the_tune_in_a_window(tune_path);
+    test_open_refuses_what_it_cannot_show(tune_path, dir);
     test_wrong_arguments(path);
     test_unwritable_path(dir);
 

@@ -58,14 +58,21 @@ Not in the original design. Built first, to have a sound in a file and a way to 
 
 ## Window
 
-- [ ] Piano roll: draw notes, grid and playhead
-- [ ] Add, move, resize and delete notes with the mouse, snapped to the grid
-- [ ] Scroll
+- [x] `minisynth open <tune.txt>`: a window with the notes of a tune file drawn as a piano roll; nothing can be played
+- [x] Piano roll: notes, a row for each semitone, a keyboard down the left side, and lines at bars, beats and sixteenths
+- [ ] Piano roll: playhead
+- [x] Add a note with a click of the left button on an empty place of the grid: a sixteenth long, on the sixteenth and in the row the click fell in; `open` prints it as a line of a tune file
+- [x] Move a note by dragging it with the left button: into the row under the pointer and by whole sixteenths, as far as the edges of the loop and the rows the window shows; `open` prints the note as it was and as it is when the button is let go
+- [x] Stretch a note by dragging its right edge, the last 6 pixels of it, with the left button: longer or shorter by whole sixteenths, no shorter than one and no further than the end of the loop; `open` prints the note as it was and as it is when the button is let go
+- [x] Delete a note with a right click on it; `open` prints the note and how many notes are left
+- [ ] Save from the window: every note added, moved, stretched or deleted is lost when the window closes, and all that is kept of it is the line `open` prints for each change; this waits for the tune file writer
+- [ ] Load another tune from the window; a tune is opened by naming it to `open` for now
+- [ ] Undo: a note that is deleted, moved or stretched cannot be had back, and a drag cannot be abandoned halfway
+- [ ] Scroll: only the rows fitted to the tune when it opens can be seen, clicked or dragged to, and a long loop is squeezed into the width, 15 pixels to a bar at 64 bars
+- [ ] Hear the notes from the window: it makes no sound; this waits for live playback
 - [ ] The 17 patch knobs
 - [ ] Hand-drawn bitmap font for note names and numbers
 - [ ] Change the loop length
-- [ ] Undo
-- [ ] Save and load from the window
 
 ## Testing
 
@@ -83,6 +90,13 @@ Not in the original design. Built first, to have a sound in a file and a way to 
 - [x] Loop end checks: a note written past the end of the loop equal to one written to end with it, sample for sample; held to the end of the loop and released after it; a cut note in a file against the test tone of the part that fits
 - [x] Robustness checks for what is built: the shortest notes, the lowest and highest pitches and the extremes of `amp_attack` and `amp_release`, for all four waves, give no invalid numbers
 - [x] Same tune, same samples on every run
+- [x] Piano roll checks, on the picture in memory with no window: every note in its place pixel for pixel and nothing else in a note's colour, a note past the end of the loop drawn as one that ends with it, the shortest note in the longest loop, the lines at bars, beats and sixteenths, the rows and keyboard against the piano, every note from `C0` to `B9` on one picture
+- [x] Window checks with SDL's dummy video driver: it opens, closes on its close button and on Escape and on no other key, says why when no window can be opened, and refuses to open one nobody can see
+- [x] Click checks, on the list of notes with no window: the note a click adds from any pixel of its sixteenth and row, the picture changed in that box and nowhere else, the notes kept in order, the corners of the grid, the longest loop, and nothing added by a click on a note, on the keyboard or outside the rows; with the dummy video driver, mouse events reach the window's own notes, and only those of the left button
+- [x] Drag checks, on the list of notes with no window: a note picked up by any pixel of it and by no other, the one on top where two overlap; the note under the pointer all along a drag and a whole number of sixteenths from where it began; the picture changed in the old box and the new one and nowhere else; the stops at the four edges, for a note off the grid and for one that runs past the end of the loop; the list kept in order and the other notes untouched; with the dummy video driver, a drag through mouse events, one let go outside the window, one with no movement, and none for another button
+- [x] Stretch checks, on the list of notes with no window: which columns of a note pick it up by its end, for wide and narrow notes; the length a whole number of sixteenths all along a pull, with the pointer in the last of them; the picture changed at the end of the note and nowhere else; the shortest and longest for notes on and off the grid, in a crowded loop, and for one that runs past the end of the loop; the start, row and other notes untouched; with the dummy video driver, a pull through mouse events, one let go outside the window, one with no movement, and none for another button
+- [x] Delete checks, on the list of notes with no window: a note deleted from any pixel of it and the rest of the list untouched, the picture then that of the notes left, nothing deleted from beside a note, the keyboard or outside the rows, the one on top where two overlap, one of two that are the same, the list down to empty; with the dummy video driver, right clicks through mouse events, the number of notes left, none for the middle button, and none while a note is being dragged
+- [ ] A check run by CTest that the window shows the picture: compared by hand for now, a screenshot under `xvfb-run` against the picture in memory
 - [ ] Measured checks still to build: osc 2 pitch and detune, decay and sustain, filter, clicks when a voice is taken, the 17th note taking the voice the rule says, headroom, robustness with the knobs still to come at their extremes
 - [ ] Buffer-size independence
 - [ ] Live output equals offline render under `SDL_AUDIODRIVER=dummy`, also while songs are swapped in
@@ -91,7 +105,29 @@ Not in the original design. Built first, to have a sound in a file and a way to 
 
 ## To decide before building the part it affects
 
-- [ ] Window layout
+- [ ] Window layout; for now the window is 1024 by 640 pixels, cannot be resized, and is all piano roll: a keyboard 56 pixels wide, then the whole loop across the rest
+- [ ] Which notes the roll shows before there is scrolling; for now the rows are fitted to the notes of the tune, at most 20 pixels tall, so the keyboard is a different part of the piano from tune to tune
+- [ ] Whether the roll shows velocity and lets it be changed; for now every note is the same colour, a note added in the window gets 0.8 and nothing there changes it
+- [ ] How octaves are named on the keyboard once there are letters; a red dot marks middle C for now
+- [ ] Whether `open` refuses a tune `render` cannot play; it shows it for now
+- [ ] The length and velocity of a note added with a click; a sixteenth and 0.8 for now, 0.8 being the velocity in the design's example
+- [ ] The grid, and whether it can be changed; sixteenths for now, also in a long loop where the sixteenth lines are too close to be drawn
+- [ ] What a click on a note does; it picks the note up, and with no movement puts it down unchanged, so no note is added on top of another; one added just before a note of the same pitch can still overlap it
+- [ ] Whether a dragged note is snapped to the grid; for now it moves by whole sixteenths, so a note that began off the grid stays as far off it, and a stretched note likewise keeps what its length had over a whole number of sixteenths
+- [ ] How much of a note is its edge, and how the window shows it; the last 6 pixels for now, or the right half of a note under 12 wide, with nothing to show it
+- [ ] Whether the window shows which note is picked up; nothing marks it for now, other than that it moves
+- [ ] The shortest a note can be stretched to; a sixteenth for now
+- [ ] Whether the left edge of a note can be dragged too; not for now
+- [ ] Whether a deleted note can be had back; not for now, there is no undo, and the right click is not asked about
+- [ ] What a right click does while a note is being dragged; nothing for now
+- [ ] Whether a note can be deleted from the keyboard as well; only the right mouse button deletes for now
+- [ ] What the window does when an edit makes a 17th note sound at once; nothing for now, so such a note can be added and `render` would then refuse the tune
+- [ ] Whether closing the window asks first when there are changes that are not saved; it closes at once for now, and nothing can be saved
+- [ ] Whether `open` goes on printing each change once the window can save; it is the only record of what was done for now, and `open` cannot list the notes in the window
+- [ ] What stretching does to a note written to last beyond the end of the loop; for now it is stretched from the length it has in the loop, so it loses what was written past the end
+- [ ] Whether a note can be dragged to hang over the end of the loop; for now it stops where its end reaches the end of the loop, and a note already past it does not move right
+- [ ] What becomes of a note put down on another of the same pitch; both are kept for now, one drawn over the other
+- [ ] Whether the press that adds a note can go on to drag it; not for now
 - [ ] Rule for which voice a new note takes; a tune with a 17th note sounding at once, counting those still in their release, is refused for now
 - [ ] How far the master level turns the instrument down; until it is built a render adds notes up as they are, so a loud chord is clipped, with a warning
 - [ ] Knob defaults and the range of the envelope amount; a tune file without them gets `osc1_wave saw`, `amp_attack 0.005` and `amp_release 0.3` for now, the values in the design's example
@@ -116,6 +152,7 @@ Not in the original design. Built first, to have a sound in a file and a way to 
 ## Later, not planned now
 
 - More than one instrument
+- A window that can be resized, and zooming in on a long loop
 - An LFO for vibrato or filter movement
 - Stronger band-limiting, if the false tones left near the top of the range can be heard
 - Named options for the plain values of the wave commands, so a length can be given without a pitch

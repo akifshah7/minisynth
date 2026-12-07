@@ -1,6 +1,6 @@
 # minisynth
 
-A small software synthesizer with a piano roll, in C++. So far it can only write a sine, square, saw or triangle test tone to a WAV file, play a tune file of notes and chords into a WAV file, and summarise a WAV file; [FEATURES.md](FEATURES.md) tracks what is built.
+A small software synthesizer with a piano roll, in C++. So far it can only write a sine, square, saw or triangle test tone to a WAV file, play a tune file of notes and chords into a WAV file, show the notes of a tune file as a piano roll in a window where they can be added, moved, stretched and deleted with the mouse but not yet saved or heard, and summarise a WAV file; [FEATURES.md](FEATURES.md) tracks what is built.
 
     cmake -S . -B build -G Ninja
     cmake --build build
@@ -16,5 +16,13 @@ A small software synthesizer with a piano roll, in C++. So far it can only write
     ./build/minisynth triangle scratch/tri.wav 261.63 2.5    # or a triangle
     ./build/minisynth render tunes/scale.txt scratch/scale.wav   # play a tune file: notes with an attack and a release
     ./build/minisynth render tunes/chords.txt scratch/chords.wav # notes that sound together are added up
+    ./build/minisynth open tunes/chords.txt       # the notes of a tune file as a piano roll, in a window; Escape closes it
+                                                  # a click on the grid adds a sixteenth note, dragging a note
+                                                  # moves it, dragging its right edge stretches it and a right
+                                                  # click on it deletes it; all four are printed but not saved
     ./build/minisynth info scratch/cd.wav         # length, peak and pitch of a WAV file
     ctest --test-dir build
+
+On a machine with no screen, `open` runs under `xvfb-run`, and a screenshot shows what is in the window. `xdotool` can click and drag in it first, here a click on the pixel 700 across and 150 down and then a drag of the note that adds to 770 across and 230 down; `click 3` is a right click:
+
+    xvfb-run -a sh -c './build/minisynth open tunes/chords.txt & sleep 1; id=$(xdotool search --name "^minisynth - "); xdotool mousemove --window $id 700 150 click 1 sleep 0.2 mousedown 1 mousemove --window $id 770 230 sleep 0.2 mouseup 1; sleep 0.5; xwd -silent -id $id | convert xwd:- scratch/chords.png; kill $!'

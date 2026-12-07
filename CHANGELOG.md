@@ -2,6 +2,270 @@
 
 ## 2026-12-07
 
+### End of the day: the window
+
+Where things stand after the window work, which came after the end-of-day summary for tune files further down. The five entries below this one, newest first, have the detail.
+
+- Built: the piano roll window, `minisynth open <tune.txt>`, and four edits in it with the mouse: a click on the grid adds a note, dragging a note moves it, dragging its right edge stretches it, and a right click deletes it.
+- Nothing is saved. The window works on its own copy of the notes, so every change is gone when it closes and the tune file is never written. `open` prints each change as it is made, as lines of a tune file, and that is all that is kept.
+- The window makes no sound. Live playback is not built.
+- A rebuild from nothing gives no compiler warnings and all nine CTest programs pass: `wav`, `measure`, `envelope`, `note`, `oscillator`, `tune`, `roll`, `window` and `cli`. Nothing was failing. The commands in `README.md` all run, the one that clicks and drags under `xvfb-run` included.
+- The wave commands and `render` write the same bytes as at the last commit: 22 files compared, five of each wave and the two tunes.
+- `FEATURES.md` is brought up to date. The window lines that are built were ticked as they were built, with their checks; what follows is new today.
+
+Tried in the window of `tunes/scale.txt` under `xvfb-run`, with `xdotool` as the mouse, one after another:
+
+| What | Where, in pixels | What `open` printed |
+|---|---|---|
+| Click | 700, 150 | `added note 504 24 D5 0.8` |
+| Drag | 705, 150 to 770, 230 | `moved note 504 24 D5 0.8 to note 552 24 A#4 0.8` |
+| Drag of the right edge | 779, 230 to 870, 232 | `stretched note 552 24 A#4 0.8 to note 552 96 A#4 0.8` |
+| Right click | 800, 230 | `deleted note 552 96 A#4 0.8, 8 notes left` |
+
+After each one a screenshot of the window matched the picture drawn in memory from the same notes, pixel for pixel. After the last it was the picture of the file again, the eight notes of the scale.
+
+Settled:
+
+- A right click is what deletes a note.
+- The roll is drawn into a picture in memory and the window only shows it, so the drawing and all four edits are tested without a window. `DESIGN.md` says so.
+
+Still "for now", and listed in `FEATURES.md` under "To decide":
+
+- The window: 1024 by 640, not resizable, all piano roll, with the rows fitted to the notes of the tune and the whole loop across the width.
+- A new note is a sixteenth long at velocity 0.8, and the grid is always sixteenths.
+- Moving and stretching go by whole sixteenths and do not snap to the grid. A note stops at the ends of the loop and at the top and bottom rows.
+- The edge of a note is its last 6 pixels, and only the right edge can be dragged.
+- Notes of the same pitch may lie over each other.
+
+Not built, and now listed in `FEATURES.md` under "Window":
+
+- Saving from the window, which waits for the tune file writer, and loading another tune from it.
+- Undo. A deleted, moved or stretched note cannot be had back.
+- Scrolling. Only the rows the window opened with can be seen or reached.
+- Sound from the window.
+
+Questions that came up and are now listed under "To decide":
+
+- Whether the roll shows velocity and lets it be changed.
+- Whether the window shows which note is picked up, and where the edge of a note is.
+- Whether a note can be deleted from the keyboard as well.
+- What the window does when an edit makes a 17th note sound at once.
+- Whether closing the window asks first when there are changes that are not saved.
+- Whether `open` goes on printing each change once the window can save.
+
+Added to "Later": a window that can be resized, and zooming in on a long loop.
+
+Known limits:
+
+- That the window shows the picture is checked by hand, with a screenshot under `xvfb-run`. CTest opens the window only with SDL's dummy video driver, which shows nothing.
+- Nobody has used the window with a real mouse. Every click and drag today was made by `xdotool`.
+
+### Deleting a note with a right click
+
+A right click on a note in the piano roll deletes it. With this the roll can add, move, stretch and delete notes; nothing is saved yet.
+
+Added:
+
+- Pressing the right mouse button on a note deletes it, from any pixel of the note, its edge included. The note is gone from the picture at once.
+- `open` prints the note that went and how many are left: `deleted note 552 96 A#4 0.8, 8 notes left`.
+- A right click beside a note, on the keyboard or outside the rows does nothing, and adds nothing.
+- Where notes lie over each other the right click deletes the one drawn on top, the one a left press would pick up, and the note under it stays.
+- `delete_note_at` in `src/roll.cpp` does the work on the list of notes it is given, with no window.
+- Delete checks in `test_roll` and `test_window`, and the printed line in `test_cli`.
+
+Measured, with `xdotool` in the window of `tunes/scale.txt` under `xvfb-run`:
+
+- The click, the drag and the pull of the last three entries were repeated, which leaves an `A#4` a beat long on tick 552, over columns 752 to 872 of lines 221 to 239. A right click on the pixel 800 across and 230 down then printed `deleted note 552 96 A#4 0.8, 8 notes left`.
+- The notes left are the eight of the scale as they are in the file, each a beat long at velocity 0.5: `C4` on tick 0, `D4` on 96, `E4` on 192, `F4` on 288, `G4` on 384, `A4` on 480, `B4` on 576 and `C5` on 672.
+- The screenshot after the right click is the picture of `tunes/scale.txt` drawn in memory from the file: 0 of 655360 pixels differ. It differs from the screenshot before the right click in 2299 pixels, the 121 by 19 of the note.
+- Right clicks on an empty place, on the keyboard and one line above the `C4`, and a middle click on the `C4`, printed nothing and changed nothing.
+- A right click on the `E4` while it was being dragged with the left button did nothing, and the drag went on: `moved note 192 96 E4 0.5 to note 192 96 G5 0.5`.
+- A right click on the line along the top of the `C4`'s row deleted the `C4`, and one on the last column of the `C5` deleted the `C5`. A left click where the `C4` had been then added a note there, and a right click deleted that one: `6 notes left`.
+
+Changed:
+
+- A right click used to do nothing anywhere. On a note it now deletes it.
+- The line `open` prints when the window is up mentions the right click.
+- The window tells `open` of a deletion through `note_deleted` in `WindowEvents`, with the number of notes in its own list.
+
+Decided for now:
+
+- The note goes when the button is pressed, without being asked about.
+- A right click while a note is being dragged does nothing.
+- Only the right button deletes. There is no key for it.
+
+Known limits:
+
+- A deleted note cannot be had back: there is no undo yet. It is in the tune file still, since nothing is saved, and back the next time the tune is opened.
+- `open` prints each change as it happens and the number of notes left after a deletion, but has no way to list the notes that are in the window.
+
+### Stretching a note by its right edge
+
+A note in the piano roll can be made longer or shorter by dragging its right edge. Notes still cannot be deleted, and nothing is saved.
+
+Added:
+
+- Pressing the left button on the last 6 pixels of a note picks it up by its end. Moving the mouse with the button held then changes its length, and letting go leaves it so. Pressing anywhere else on the note moves it, as before.
+- The length changes by one sixteenth for each grid line the pointer crosses, so the end of the note stays just right of the pointer. The start and the row do not change, whatever row the pointer wanders into.
+- A note gets no shorter than a sixteenth, and its end goes no further than the end of the loop. The pointer may go on, also out of the window.
+- When the button is let go `open` prints the note as it was and as it is: `stretched note 552 24 A#4 0.8 to note 552 96 A#4 0.8`. A note let go at the length it had prints nothing.
+- Of a note under 12 pixels wide the right half is its edge, so there is always a part to move it by.
+- `drag_note_to` in `src/roll.cpp` does both kinds of drag. `pick_up_note` says which it is, in `RollDrag::stretching`.
+- Stretch checks in `test_roll` and `test_window`, and the printed line in `test_cli`.
+
+Measured, with `xdotool` in the window of `tunes/scale.txt` under `xvfb-run`:
+
+- The click and the drag of the last two entries were repeated, which leaves an `A#4` a sixteenth long on tick 552, over columns 752 to 781. The button was then pressed on 779, 230, moved to 870, 232 in four steps and let go. That printed `stretched note 552 24 A#4 0.8 to note 552 96 A#4 0.8`. Worked out by hand: a sixteenth is 30.25 pixels, so 779 is in the 24th sixteenth and 870 in the 27th, three further on, and 24 ticks and three more sixteenths are 96, a beat. The note now runs from tick 552 to tick 648.
+- The screenshot after the pull has the note over columns 752 to 872. Against the picture drawn in memory from the same notes, 0 of 655360 pixels differ, and it differs from the screenshot before the pull in 1746 pixels, all at the end of the note.
+- The `A4` of the scale, a beat long, pulled two sixteenths to the left printed `stretched note 480 96 A4 0.5 to note 480 48 A4 0.5`. A screenshot on the way, with the button still held one sixteenth in, has it 72 ticks long.
+- The `G4` pulled out of the window to the right printed `stretched note 384 96 G4 0.5 to note 384 384 G4 0.5`, to the end of the loop. The `F4` pulled far to the left printed `stretched note 288 96 F4 0.5 to note 288 24 F4 0.5`.
+- A click on an edge with no movement and a pull with the right button printed nothing. The `D4` pressed one column left of its last six was moved, not stretched.
+
+Changed:
+
+- The last 6 pixels of a note used to move it like the rest. They now stretch it.
+- The line `open` prints when the window is up mentions the right edge.
+- The window tells `open` of a stretch through `note_stretched` in `WindowEvents`.
+
+Decided for now:
+
+- Only the right edge can be dragged. The start of a note changes by moving it.
+- A stretch changes the length by whole sixteenths and does not snap the end to the grid: a triplet of 32 ticks can be 8, 32, 56 and so on.
+- A note written to last beyond the end of the loop is stretched from the length it has in the loop. So once it is stretched it has lost what was written past the end; let go where it was picked up, it keeps it.
+- A note stretched over a later note of the same pitch leaves that note there, under it.
+
+Known limits:
+
+- Nothing shows where the edge is: the pointer does not change over it, and the note is drawn the same all along.
+- In a loop of 6 bars or more a sixteenth note is under 12 pixels wide, so half of it is its edge. In the longest loops it is 2 pixels wide, one to move it by and one to stretch it by.
+- What is stretched is gone when the window closes, like what is added and moved.
+
+### Moving a note by dragging it
+
+A note in the piano roll can be picked up with the left mouse button and dragged somewhere else. Notes still cannot be resized or deleted, and nothing is saved.
+
+Added:
+
+- Pressing the left button on a note picks it up, and moving the mouse with the button held moves the note. It is drawn in its new place as it goes, and put down where the button is let go.
+- The note goes into the row the pointer is in, and moves by as many sixteenths as the pointer has crossed grid lines. So the part of the note that was picked up stays under the pointer, the note keeps its length, and a note that began off the grid stays as far off it.
+- The note stops at the top and bottom rows of the window, at the start of the loop, and where its end reaches the end of the loop. The pointer may go on, also out of the window.
+- When the button is let go `open` prints the note as it was and as it is: `moved note 504 24 D5 0.8 to note 552 24 A#4 0.8`. A note put down where it was picked up prints nothing.
+- `pick_up_note` and `drag_note_to` in `src/roll.cpp` do the work on the list of notes they are given, with no window.
+- Drag checks in `test_roll` and `test_window`, and the printed line in `test_cli`.
+
+Measured, with `xdotool` in the window of `tunes/scale.txt` under `xvfb-run`:
+
+- After a click on the pixel 700 across and 150 down had added the `D5` on tick 504, the button was pressed on 705, 150, moved to 770, 230 in five steps and let go. That printed `moved note 504 24 D5 0.8 to note 552 24 A#4 0.8`. Worked out by hand: a sixteenth is 30.25 pixels, so 705 is in the 22nd sixteenth and 770 in the 24th, two further on, which is 48 ticks; and 80 pixels down is four rows of 20, from `D5` to `A#4`. Tick 552 is the last sixteenth of the second beat of bar 2.
+- A screenshot with the button still held on 760, 215 has the note on tick 552 as `B4`, and the screenshot after the drag has it as `A#4` over columns 752 to 781 and lines 221 to 239. Each matches the picture drawn in memory from the same notes: 0 of 655360 pixels differ. The picture after the drag differs from the one before it in the old box and the new one, 1159 pixels, and nowhere else.
+- The `C4` of the scale dragged out of the window past its bottom left corner and let go there printed `moved note 0 96 C4 0.5 to note 0 96 D3 0.5`: the bottom row, still at the start of the loop.
+- The `C5` pressed on, moved in one jump and let go printed `moved note 672 96 C5 0.5 to note 120 96 E5 0.5`.
+- A click on a note with no movement, and a drag with the right button, printed nothing and changed nothing.
+
+Changed:
+
+- A press on a note used to do nothing. It now picks the note up.
+- The line `open` prints when the window is up mentions dragging.
+
+Decided for now:
+
+- A drag moves a note by whole sixteenths and does not snap its start to the grid.
+- A note cannot be dragged to hang over the end of the loop. One that already runs past the end, as a tune file may have it, moves up, down and left with the length it was written with, and not right.
+- A note put down on another note of the same pitch leaves both there, one drawn over the other. Where notes lie over each other a press picks up the one drawn on top.
+- The press that adds a note does not go on to drag it. It takes a second press.
+- Escape during a drag closes the window like at any other time.
+
+Known limits:
+
+- What is moved is gone when the window closes, like what is added.
+- A note can only be dragged to rows the window shows, and it does not scroll.
+- Nothing shows which note is picked up, other than that it moves.
+- A drag cannot be undone or abandoned halfway: there is no undo yet.
+
+### Adding a note with a click
+
+The first editing. A click on the grid of the piano roll adds a note. Nothing else can be edited, and the note is not saved.
+
+Added:
+
+- A click of the left mouse button on an empty place of the grid adds a note there and draws it. The note is in the row that was clicked, begins on the sixteenth the click fell in and is a sixteenth long, 24 ticks, at velocity 0.8.
+- `open` prints each note as the line of a tune file it would be: `added note 504 24 D5 0.8`.
+- A click on a note that is already there adds nothing. Nor does a click on the keyboard, under the lowest row, or of another mouse button.
+- `add_note_at` in `src/roll.cpp` does the work on the list of notes it is given, with no window. `tick_at` and `note_at` turn a pixel back into a tick and a note.
+- `note_name` in `src/note.cpp`, the reverse of `parse_note`: 69 is `A4`.
+- Click checks in `test_roll` and `test_window`, `note_name` checks in `test_note`, and the printed line in `test_cli`.
+
+Measured, with `xdotool` clicking in the window of `tunes/scale.txt` under `xvfb-run`:
+
+- A click on the pixel 700 across and 150 down printed `added note 504 24 D5 0.8`. Worked out by hand: the roll begins 56 pixels in and a sixteenth is 30.25 pixels, so 644 pixels in is the 22nd sixteenth, which begins at tick 504, the second sixteenth of the second beat of bar 2. Rows are 20 pixels from `A5` at the top, so 150 down is the 8th row, `D5`.
+- The screenshot after the click has a note over columns 691 to 721 and lines 141 to 159, 589 pixels, and differs from the picture before the click in those pixels only. Against the picture drawn in memory from the nine notes, 0 of 655360 pixels differ.
+- Seven clicks one after another, on an empty place, the same place again, the `C4` of the scale, the keyboard, two corners of the grid and one more empty place, printed four notes: `504 24 D5`, `744 24 D3`, `0 24 A5` and `192 24 F#4`. The screenshot again matched the picture in memory.
+- Clicks of the right button, the middle button and the wheel left the window as it was.
+
+Changed:
+
+- The rows of the window are fitted to the tune when it opens and stay where they are as notes are added.
+- The line `open` prints when the window is up ends `click on the grid to add a note, close the window or press Escape to quit`.
+- The window tells `open` what happens through a `WindowEvents` value, which replaces the single function it called once it was up.
+
+Decided for now:
+
+- A new note is a sixteenth long at velocity 0.8, the velocity in the design's example.
+- The grid is sixteenths, whatever the length of the loop.
+- The note is added when the button goes down.
+- A click on a note does nothing. That is left for moving and deleting.
+
+Known limits:
+
+- The notes that are added are gone when the window closes. The window works on its own copy of the tune and there is no tune file writer yet.
+- Only rows the window shows can be clicked, and it does not scroll: in `tunes/scale.txt` that is `D3` to `A5`.
+- In a loop of 61 bars or more a sixteenth is under a pixel wide, so a click cannot choose between neighbouring sixteenths, and the note is drawn 2 pixels wide.
+- A note added in the sixteenth before a note of the same pitch that starts inside that sixteenth overlaps it.
+- Nothing is checked against the 16 voices: a 17th note at once can be added.
+
+### Piano roll window
+
+The first window. `minisynth open <tune.txt>` shows the notes of a tune file as a piano roll. Nothing can be edited or played yet.
+
+Added:
+
+- `minisynth open <tune.txt>` reads a tune file and opens a window of 1024 by 640 pixels, titled `minisynth - <tune.txt>`. Its close button or the Escape key closes it. Once the window is up it prints `showing tunes/scale.txt: 8 notes, 2 bars at 120 beats per minute; close the window or press Escape to quit`.
+- `src/roll.cpp`: the piano roll, drawn into a picture in memory. It is given a list of notes and a layout and knows nothing about SDL or the tune file.
+  - Time runs to the right. The whole loop is spread over the width, so the right edge is the end of the loop.
+  - Pitch runs upward, one row to a semitone. The rows of black keys are darker, and a lighter line lies between each B and the C above it.
+  - A keyboard down the left side shows which row is which key. There are no letters yet, so a red dot marks middle C, `C4`.
+  - Lines mark the bars, the beats and the sixteenths, each fainter than the last. Beats under 4 pixels apart and sixteenths under 8 are left out.
+  - A note is an orange box from its start to the end of its length. A note written to last beyond the end of the loop ends at the right edge, as it sounds. A note is at least 2 pixels wide, so a short one in a long loop still shows.
+- `src/window.cpp`: the window, which copies the picture to the screen and copies it again whenever the window is uncovered. It is the only file that uses SDL, and is built as a library of its own, so everything else builds and is tested without SDL.
+- `test_roll` and `test_window`, an eighth and ninth CTest program, and `open` checks in `test_cli`.
+- `README.md` has the command that takes a screenshot of the window under `xvfb-run`.
+
+Measured:
+
+- In the picture of `tunes/scale.txt` a beat is 121 pixels wide and a row 20 tall. The first note, `C4`, covers columns 56 to 176 and lines 421 to 439, and each of the other seven begins in the column the one before ends at, higher up. No pixel outside the eight boxes has a note's colour.
+- A screenshot of the window under `xvfb-run` against the picture in memory: 0 of 655360 pixels differ, for `tunes/scale.txt`, for `tunes/chords.txt`, and for a tune of 64 bars with 130 notes from `C0` to `B9`.
+- After the window is hidden and shown again the screenshot is the same. With the redraw taken out, all 655360 pixels differ.
+
+Changed:
+
+- `run_command_line` takes the function that shows a window as a fourth value. `src/main.cpp` passes the real one, and `test_cli` one that opens nothing.
+- The usage message lists `open`.
+- `DESIGN.md` says the roll is drawn into a picture in memory and how the window is tested.
+
+Decided for now:
+
+- The window cannot be resized, and all of it is the piano roll.
+- The rows are fitted to the tune: as tall as will show all its notes with two spare rows above and below, up to 20 pixels, with the notes in the middle. `tunes/scale.txt` shows `D3` to `A5`, and a tune with notes from `C0` to `B9` gets rows of 5 pixels. A tune without notes shows the same rows as the scale.
+- Every note is the same colour. Velocity is not shown.
+- `open` shows a tune that `render` refuses for having 17 notes at once.
+- On a machine with no screen `open` fails with `could not open a window: there is no screen; to run without one, start it under xvfb-run -a`. SDL would otherwise open a window that is shown nowhere and wait on it for ever.
+
+Known limits:
+
+- There is no scrolling or zooming. A 64-bar loop has 15 pixels to a bar, and a sixteenth note in it is drawn 2 pixels wide where it should be under 1.
+- Two notes of the same pitch that overlap are drawn as one box over the other, and the same note written twice looks like one note.
+- Nothing names the octaves but the dot on middle C, and a tune whose rows do not reach middle C has no dot.
+- That the window shows the picture is checked by hand with a screenshot, not by CTest. `test_window` only opens and closes a window with SDL's dummy video driver.
+
 ### End of the day: tune files
 
 Where things stand after the tune file work, which came after the end-of-day summary further down. The five entries below this one, newest first, have the detail.

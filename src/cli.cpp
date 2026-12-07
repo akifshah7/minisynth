@@ -90,6 +90,10 @@ int usage(std::ostream& err) {
         << kMinAttackSeconds << " to " << kMaxAttackSeconds << " seconds, in place of the fade in\n"
         << "       minisynth render <tune.txt> <file.wav>\n"
         << "           plays a tune file once through into a WAV file\n"
+        << "       minisynth open <tune.txt>\n"
+        << "           shows the notes of a tune file as a piano roll in a window; a click on the grid adds\n"
+        << "           a note, dragging a note moves it, dragging its right edge stretches it and a right\n"
+        << "           click on it deletes it, which is printed and not saved\n"
         << "       minisynth info <file.wav>\n"
         << "           prints the length, peak and strongest pitch of a WAV file\n";
     return 2;
@@ -255,6 +259,56 @@ int run_render(const std::vector<std::string>& args, std::ostream& out, std::ost
     return 0;
 }
 
+int run_open(const std::vector<std::string>& args, std::ostream& out, std::ostream& err,
+             const ShowTune& show_tune) {
+    if (args.size() != 2) return usage(err);
+
+    const std::string& tune_path = args[1];
+    Tune tune;
+    std::string error;
+    if (!read_tune(tune_path, tune, error)) {
+        err << "minisynth: could not read " << tune_path << ": " << error << "\n";
+        return 1;
+    }
+    if (!show_tune) {
+        err << "minisynth: could not open a window: this program has none\n";
+        return 1;
+    }
+
+    // Each line is flushed, to be read while the window is open.
+    WindowEvents events;
+    events.opened = [&] {
+        out << "showing " << tune_path << ": " << tune.notes.size()
+            << (tune.notes.size() == 1 ? " note, " : " notes, ") << tune.bars
+            << (tune.bars == 1 ? " bar at " : " bars at ") << tune.tempo
+            << " beats per minute; click on the grid to add a note, drag a note to move it or its right edge"
+               " to stretch it, right-click a note to delete it, close the window or press Escape to quit"
+            << std::endl;
+    };
+    // A note as a line of a tune file.
+    const auto as_line = [](const TuneNote& note) {
+        std::ostringstream line;
+        line << "note " << note.start << " " << note.length << " " << note_name(note.pitch) << " " << note.velocity;
+        return line.str();
+    };
+    events.note_added = [&](const TuneNote& note) { out << "added " << as_line(note) << std::endl; };
+    events.note_moved = [&](const TuneNote& from, const TuneNote& to) {
+        out << "moved " << as_line(from) << " to " << as_line(to) << std::endl;
+    };
+    events.note_stretched = [&](const TuneNote& from, const TuneNote& to) {
+        out << "stretched " << as_line(from) << " to " << as_line(to) << std::endl;
+    };
+    events.note_deleted = [&](const TuneNote& note, std::size_t notes_left) {
+        out << "deleted " << as_line(note) << ", " << notes_left << (notes_left == 1 ? " note" : " notes")
+            << " left" << std::endl;
+    };
+    if (!show_tune(tune, "minisynth - " + tune_path, events, error)) {
+        err << "minisynth: could not open a window: " << error << "\n";
+        return 1;
+    }
+    return 0;
+}
+
 std::string fixed(double value, int decimals) {
     std::ostringstream text;
     text << std::fixed << std::setprecision(decimals) << value;
@@ -314,7 +368,8 @@ int run_info(const std::vector<std::string>& args, std::ostream& out, std::ostre
 
 }  // namespace
 
-int run_command_line(const std::vector<std::string>& args, std::ostream& out, std::ostream& err) {
+int run_command_line(const std::vector<std::string>& args, std::ostream& out, std::ostream& err,
+                     const ShowTune& show_tune) {
     if (args.empty()) {
         out << "minisynth\n";
         return 0;
@@ -323,6 +378,7 @@ int run_command_line(const std::vector<std::string>& args, std::ostream& out, st
         if (args[0] == kind.name) return run_tone(kind, args, out, err);
     }
     if (args[0] == "render") return run_render(args, out, err);
+    if (args[0] == "open") return run_open(args, out, err, show_tune);
     if (args[0] == "info") return run_info(args, out, err);
     return usage(err);
 }
