@@ -2,7 +2,7 @@
 
 A small software synthesizer with a piano roll. One instrument, one fixed-length loop, subtractive synthesis, edited by mouse, rendered live or to a WAV file.
 
-Nothing here is built yet. The window layout is not designed; see [Not decided yet](#not-decided-yet).
+Almost nothing here is built yet; [FEATURES.md](FEATURES.md) tracks what is. The window layout is not designed; see [Not decided yet](#not-decided-yet).
 
 ## Scope
 
@@ -190,6 +190,6 @@ Whether it sounds good. The numbers cover pitch, loudness, brightness and the ab
 - The window layout: where the knobs sit relative to the roll, and how much text there is.
 - The rule for which voice a new note takes when all 16 are busy.
 - Default values for the knobs, and the range of `env_amount`.
-- The WAV sample format, and whether a render ends at the loop end or lets the last release tail ring out.
-- The command-line options.
+- Whether a render ends at the loop end or lets the last release tail ring out. (The WAV sample format is 16-bit mono for now.)
+- The command-line options for rendering a tune.
 - How many undo steps are kept.
