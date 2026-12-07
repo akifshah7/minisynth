@@ -1,6 +1,9 @@
 #include "cli.h"
 
+#include "envelope.h"
 #include "measure.h"
+#include "note.h"
+#include "oscillator.h"
 #include "wav.h"
 
 #include <algorithm>
@@ -24,31 +27,46 @@ constexpr double kMaxSeconds = 600.0;
 // Loudness is the peak of the wave as a fraction of full scale.
 constexpr double kDefaultLoudness = 0.5;
 constexpr double kFadeSeconds = 0.005;
+// The range of the amp attack knob in the design.
+constexpr double kMinAttackSeconds = 0.001;
+constexpr double kMaxAttackSeconds = 5.0;
 // The most samples `info` looks at to find the pitch: 21.8 s at 48000.
 constexpr std::size_t kMaxPitchSamples = std::size_t{1} << 20;
 
-std::vector<float> sine(double frequency, double seconds, double amplitude, int sample_rate) {
-    const double two_pi = 6.283185307179586476925;
+// The test tones: each is a command of its own name that takes the same values.
+struct Tone {
+    const char* name;
+    Wave wave;
+};
+constexpr Tone kTones[] = {
+    {"sine", Wave::Sine}, {"square", Wave::Square}, {"saw", Wave::Saw}, {"triangle", Wave::Triangle}};
+
+std::vector<float> tone(Wave wave, double frequency, double seconds, double amplitude, int sample_rate) {
     const long count = std::lround(seconds * sample_rate);
     std::vector<float> samples(static_cast<std::size_t>(count));
-    for (long n = 0; n < count; ++n) {
-        samples[static_cast<std::size_t>(n)] =
-            static_cast<float>(amplitude * std::sin(two_pi * frequency * n / sample_rate));
-    }
+    Oscillator oscillator(wave, frequency, sample_rate);
+    for (float& sample : samples) sample = static_cast<float>(amplitude * oscillator.next());
     return samples;
+}
+
+// Shapes the start of the tone with the envelope's attack.
+void apply_attack(std::vector<float>& samples, double attack_seconds, int sample_rate) {
+    Envelope envelope(attack_seconds, sample_rate);
+    for (float& sample : samples) sample = static_cast<float>(sample * envelope.next());
 }
 
 // Fades the start and the end to silence along a smooth S-curve, so the tone
 // neither starts nor stops with a click. The first and last samples become
 // exactly zero. A tone too short for two full fades gets two shorter ones.
-void fade_ends(std::vector<float>& samples, int sample_rate) {
+// With `fade_in` false the start is left alone.
+void fade_ends(std::vector<float>& samples, int sample_rate, bool fade_in) {
     const double pi = 3.14159265358979323846;
     const std::size_t wanted = static_cast<std::size_t>(std::lround(kFadeSeconds * sample_rate));
     const std::size_t fade = std::min(wanted, samples.size() / 2);
     for (std::size_t k = 0; k < fade; ++k) {
         const auto gain = static_cast<float>(
             0.5 - 0.5 * std::cos(pi * static_cast<double>(k) / static_cast<double>(fade)));
-        samples[k] *= gain;
+        if (fade_in) samples[k] *= gain;
         samples[samples.size() - 1 - k] *= gain;
     }
 }
@@ -70,13 +88,15 @@ bool parse_sample_rate(const std::string& text, int& sample_rate) {
     return true;
 }
 
-// A pitch at or above half the sample rate cannot be represented and would
-// come out as a different, lower tone, so it is refused.
-bool parse_pitch_hz(const std::string& text, int sample_rate, double& hz) {
-    double value = 0.0;
-    if (!parse_number(text, value) || value <= 0.0 || value >= sample_rate / 2.0) return false;
-    hz = value;
-    return true;
+// A pitch is a note name or a number of Hz. `named` says which it was.
+bool parse_pitch(const std::string& text, double& hz, bool& named) {
+    int note = 0;
+    named = parse_note(text, note);
+    if (named) {
+        hz = note_hz(note);
+        return true;
+    }
+    return parse_number(text, hz);
 }
 
 bool parse_seconds(const std::string& text, double& seconds) {
@@ -95,17 +115,71 @@ bool parse_loudness(const std::string& text, double& loudness) {
 }
 
 int usage(std::ostream& err) {
-    err << "usage: minisynth sine <file.wav> [hz] [seconds] [loudness] [rate]\n"
-        << "           writes a sine, faded in and out over " << kFadeSeconds * 1000.0
+    const char* indent = "usage: ";
+    for (const Tone& kind : kTones) {
+        err << indent << "minisynth " << kind.name
+            << " <file.wav> [pitch] [seconds] [loudness] [rate] [--attack <seconds>]\n";
+        indent = "       ";
+    }
+    err << "           writes that wave, faded in and out over " << kFadeSeconds * 1000.0
         << " ms: " << kDefaultPitchHz << " Hz, " << kDefaultSeconds
         << " second, loudness " << kDefaultLoudness << " (of 0 to 1) and " << kDefaultSampleRate
         << " samples per second unless given\n"
+        << "           the pitch is a number of Hz or a note name such as A4 or C#3\n"
+        << "           --attack makes the start climb in a straight line over that time, "
+        << kMinAttackSeconds << " to " << kMaxAttackSeconds << " seconds, in place of the fade in\n"
         << "       minisynth info <file.wav>\n"
         << "           prints the length, peak and strongest pitch of a WAV file\n";
     return 2;
 }
 
-int run_sine(const std::vector<std::string>& args, std::ostream& out, std::ostream& err) {
+// What the options of a wave command asked for.
+struct ToneOptions {
+    bool has_attack = false;
+    double attack_seconds = 0.0;
+};
+
+// Moves the plain values of a wave command into `values` in their order and
+// reads the options, which begin with two dashes and may come anywhere among
+// them. Returns false after reporting an option that is wrong.
+bool read_tone_options(const std::vector<std::string>& args, std::vector<std::string>& values,
+                       ToneOptions& options, std::ostream& err) {
+    for (std::size_t i = 0; i < args.size(); ++i) {
+        const std::string& arg = args[i];
+        if (arg.compare(0, 2, "--") != 0) {
+            values.push_back(arg);
+            continue;
+        }
+        if (arg != "--attack") {
+            err << "minisynth: there is no option \"" << arg << "\"; the only one is --attack\n";
+            return false;
+        }
+        if (options.has_attack) {
+            err << "minisynth: --attack is given twice\n";
+            return false;
+        }
+        const bool has_value = i + 1 < args.size();
+        double value = 0.0;
+        if (!has_value || !parse_number(args[i + 1], value) || value < kMinAttackSeconds ||
+            value > kMaxAttackSeconds) {
+            err << "minisynth: --attack must be followed by the attack time, a number of seconds from "
+                << kMinAttackSeconds << " to " << kMaxAttackSeconds;
+            if (has_value) err << ", not \"" << args[i + 1] << "\"";
+            err << "\n";
+            return false;
+        }
+        options.has_attack = true;
+        options.attack_seconds = value;
+        ++i;
+    }
+    return true;
+}
+
+int run_tone(const Tone& kind, const std::vector<std::string>& all_args, std::ostream& out,
+             std::ostream& err) {
+    std::vector<std::string> args;
+    ToneOptions options;
+    if (!read_tone_options(all_args, args, options, err)) return 2;
     if (args.size() < 2 || args.size() > 6) return usage(err);
 
     const std::string& path = args[1];
@@ -117,11 +191,20 @@ int run_sine(const std::vector<std::string>& args, std::ostream& out, std::ostre
             << kMinSampleRate << " to " << kMaxSampleRate << ", not \"" << args[5] << "\"\n";
         return 2;
     }
+    // A pitch at or above half the sample rate cannot be represented and
+    // would come out as a different, lower tone, so it is refused.
     double pitch_hz = kDefaultPitchHz;
-    if (args.size() >= 3 && !parse_pitch_hz(args[2], sample_rate, pitch_hz)) {
-        err << "minisynth: the pitch must be a number of Hz above 0 and below " << sample_rate / 2.0
-            << ", which is half the sample rate, not \"" << args[2] << "\"\n";
-        return 2;
+    bool named = false;
+    if (args.size() >= 3) {
+        const bool read = parse_pitch(args[2], pitch_hz, named);
+        if (!read || pitch_hz <= 0.0 || pitch_hz >= sample_rate / 2.0) {
+            err << "minisynth: the pitch must be a number of Hz above 0 and below "
+                << sample_rate / 2.0 << ", which is half the sample rate, or a note from C0 to B9"
+                << " such as A4 or C#3 (capital letter, sharps only), not \"" << args[2] << "\"";
+            if (read && named) err << ", which is " << pitch_hz << " Hz";
+            err << "\n";
+            return 2;
+        }
     }
     double seconds = kDefaultSeconds;
     if (args.size() >= 4 && !parse_seconds(args[3], seconds)) {
@@ -136,15 +219,23 @@ int run_sine(const std::vector<std::string>& args, std::ostream& out, std::ostre
         return 2;
     }
 
-    std::vector<float> samples = sine(pitch_hz, seconds, loudness, sample_rate);
-    fade_ends(samples, sample_rate);
+    std::vector<float> samples = tone(kind.wave, pitch_hz, seconds, loudness, sample_rate);
+    if (options.has_attack) apply_attack(samples, options.attack_seconds, sample_rate);
+    fade_ends(samples, sample_rate, !options.has_attack);
     if (!write_wav(path, samples, sample_rate)) {
         err << "minisynth: could not write " << path << "\n";
         return 1;
     }
-    out << "wrote " << path << ": " << pitch_hz << " Hz sine, "
-        << static_cast<double>(samples.size()) / sample_rate << " s, loudness " << loudness << ", "
-        << samples.size() << " samples at " << sample_rate << " per second, 16-bit mono\n";
+    out << "wrote " << path << ": ";
+    if (named) {
+        out << args[2] << " (" << pitch_hz << " Hz)";
+    } else {
+        out << pitch_hz << " Hz";
+    }
+    out << " " << kind.name << ", "
+        << static_cast<double>(samples.size()) / sample_rate << " s, loudness " << loudness << ", ";
+    if (options.has_attack) out << "attack " << options.attack_seconds << " s, ";
+    out << samples.size() << " samples at " << sample_rate << " per second, 16-bit mono\n";
     return 0;
 }
 
@@ -212,7 +303,9 @@ int run_command_line(const std::vector<std::string>& args, std::ostream& out, st
         out << "minisynth\n";
         return 0;
     }
-    if (args[0] == "sine") return run_sine(args, out, err);
+    for (const Tone& kind : kTones) {
+        if (args[0] == kind.name) return run_tone(kind, args, out, err);
+    }
     if (args[0] == "info") return run_info(args, out, err);
     return usage(err);
 }

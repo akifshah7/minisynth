@@ -79,7 +79,7 @@ Two oscillators per voice, mixed, through one low-pass filter, shaped by an amp 
 
 - **Filter**: one 12 dB per octave low-pass, of a kind that stays stable when the cutoff moves fast.
 - **Velocity** scales loudness only.
-- **Saw and square are band-limited** at their edges (polyBLEP or similar), so high notes do not produce false tones.
+- **Saw and square are band-limited** at their edges (polyBLEP or similar), so high notes do not produce false tones. The triangle's corners get the matching treatment.
 - **No randomness.** Oscillators always start at the same point in their cycle. The same song renders to the same samples every time.
 - **16 voices.** When they run out, a new note takes a voice by one fixed rule.
 - **Mono engine**, written to both output channels, at 48 kHz.
