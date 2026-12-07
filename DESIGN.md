@@ -1,0 +1,195 @@
+# minisynth design
+
+A small software synthesizer with a piano roll. One instrument, one fixed-length loop, subtractive synthesis, edited by mouse, rendered live or to a WAV file.
+
+Nothing here is built yet. The window layout is not designed; see [Not decided yet](#not-decided-yet).
+
+## Scope
+
+### What it does
+
+- **Piano roll**: add, move, resize and delete notes with the mouse, snap to grid, scroll, a playhead, play/stop and loop.
+- **One subtractive instrument**: two oscillators, one low-pass filter, two envelopes, 17 knobs, 16 voices.
+- **One fixed-length loop**, a whole number of bars in 4/4. The length can be changed. There is no arrangement view.
+- **Render to WAV** with the same engine as live playback, also from the command line with no window.
+- **Save and load** a plain text tune file.
+- **Undo**, by keeping copies of the song.
+
+### What it does not do
+
+- No samples, no effect column, no hex commands.
+- No patterns or order list.
+- No second instrument or tracks. The design leaves room for them (see [Structure](#structure)).
+- No MIDI in or out, no plugins, no audio recording.
+- No automation lanes, tempo changes or time-signature changes.
+- No effects chain.
+- No drums: the patch has no noise source.
+- Very little text on screen. There is no font library, so every letter is a hand-drawn bitmap.
+
+### How it differs from a simple tracker
+
+| | Simple tracker | minisynth |
+|---|---|---|
+| A note is | a cell in a row; it lasts until the next event in that channel | an object with start, length, pitch and velocity |
+| Polyphony | one note per channel | free; the instrument hands out voices from a fixed pool |
+| Sound | samples plus effect commands | oscillators, envelopes and a filter |
+| Editing | keyboard, text grid | mouse, on a pitch/time grid |
+| Arrangement | patterns plus an order list | one loop |
+
+## Structure
+
+- **The engine knows nothing about SDL.** It takes a song and a sample position and fills a buffer. Live playback, WAV rendering and the tests all call the same function.
+- **The instrument is one self-contained object.** It owns its patch and its voices and turns a list of notes into samples. Nothing about the patch or the voice pool is global. A second instrument later is a second object whose output is summed with the first.
+- **The piano roll edits a list of notes it is given.** It does not reach into the song for "the" note list.
+- **A master level with headroom** sits after the instrument, so 16 voices at full velocity stay inside the output range.
+
+### Window side and audio side
+
+- The window side owns its own song and edits it freely, with no lock held.
+- After each edit it takes the SDL audio lock (`SDL_LockAudioDevice`), swaps the new note list into the audio side's song, and releases. The lock is held only for the swap, never during a drag, a redraw or file access.
+- No lock-free hand-over.
+- **A sounding voice never points into the note list.** When a note starts, the voice copies what it needs: pitch, velocity and when to release. A note that is edited or deleted while it sounds finishes with its old length.
+- WAV rendering has no second thread, so none of this applies to it.
+
+## The patch
+
+Two oscillators per voice, mixed, through one low-pass filter, shaped by an amp envelope. A second envelope moves the filter cutoff.
+
+| Section | Knob | File name | Range and unit |
+|---|---|---|---|
+| Oscillators | Osc 1 wave | `osc1_wave` | `saw`, `square`, `triangle`, `sine` |
+| | Osc 2 wave | `osc2_wave` | same four |
+| | Osc 2 pitch | `osc2_pitch` | −12 to +12 semitones |
+| | Osc 2 detune | `osc2_detune` | 0 to 50 cents |
+| | Mix | `mix` | 0 (all osc 1) to 1 (all osc 2) |
+| Filter | Cutoff | `cutoff` | 20 to 18000 Hz |
+| | Resonance | `resonance` | 0 (none) to 1 (just short of self-ringing) |
+| | Envelope amount | `env_amount` | octaves the filter envelope opens the cutoff |
+| Amp envelope | Attack | `amp_attack` | 0.001 to 5 seconds |
+| | Decay | `amp_decay` | 0.001 to 5 seconds |
+| | Sustain | `amp_sustain` | 0 to 1 |
+| | Release | `amp_release` | 0.001 to 5 seconds |
+| Filter envelope | Attack | `filter_attack` | 0.001 to 5 seconds |
+| | Decay | `filter_decay` | 0.001 to 5 seconds |
+| | Sustain | `filter_sustain` | 0 to 1 |
+| | Release | `filter_release` | 0.001 to 5 seconds |
+| Output | Volume | `volume` | 0 to 1 |
+
+### Fixed choices, with no knob
+
+- **Filter**: one 12 dB per octave low-pass, of a kind that stays stable when the cutoff moves fast.
+- **Velocity** scales loudness only.
+- **Saw and square are band-limited** at their edges (polyBLEP or similar), so high notes do not produce false tones.
+- **No randomness.** Oscillators always start at the same point in their cycle. The same song renders to the same samples every time.
+- **16 voices.** When they run out, a new note takes a voice by one fixed rule.
+- **Mono engine**, written to both output channels, at 48 kHz.
+
+### Left out of the patch
+
+An LFO for vibrato or filter movement (the first thing to add later), pulse width, noise, glide, unison, other filter types.
+
+## Tune file
+
+Plain text, one item per line.
+
+```
+minisynth 1
+tempo 120
+bars 2
+
+instrument
+  osc1_wave saw
+  osc2_wave square
+  osc2_pitch 0
+  osc2_detune 7
+  mix 0.5
+  cutoff 800
+  resonance 0.3
+  env_amount 3
+  amp_attack 0.005
+  amp_decay 0.2
+  amp_sustain 0.7
+  amp_release 0.3
+  filter_attack 0.001
+  filter_decay 0.25
+  filter_sustain 0.2
+  filter_release 0.3
+  volume 0.8
+
+  # note  start  length  pitch  velocity
+  note 0   96  C4 0.8
+  note 96  96  E4 0.8
+  note 192 48  G4 0.6
+  note 384 384 C4 0.9
+  note 384 384 E4 0.9
+  note 384 384 G4 0.9
+end
+```
+
+### Meaning
+
+- **`minisynth 1`** is the format version and must be the first line.
+- **`tempo`** is in beats per minute. **`bars`** is the loop length. Bars are 4/4.
+- **`instrument` … `end`** holds the patch and the notes. Indentation is only for looks.
+- **`note <start> <length> <pitch> <velocity>`**:
+  - Start and length are whole ticks, 96 to a beat. A sixteenth is 24, a thirty-second is 12, an eighth-note triplet is 32. The 96 is fixed by the format version.
+  - Pitch is a note name with sharps only (`C4`, `F#3`), where `A4` is 440 Hz.
+  - Velocity is 0 to 1.
+- Knob units are in [the patch table](#the-patch).
+
+### Rules
+
+- An unknown word or a bad value is an error that names the line. Nothing is silently skipped.
+- A missing knob takes its default. The program always writes all 17.
+- A note must end at or before the end of the loop; the reader rejects one that does not. Its release tail still rings past the loop point during playback.
+- A line whose first non-space character is `#` is a comment. Comments are whole-line only, because `#` also appears in note names. The program does not keep comments when it saves.
+- Notes are written sorted by start, then pitch.
+- Loading a file and saving it again gives the same bytes.
+
+## Testing
+
+There is no sound card and no test library. The sound is checked by measuring samples.
+
+- **Harness**: a hand-written check macro and a few small test programs, run by CTest (`ctest --test-dir build`).
+- **Measuring tool**: a short routine that reports how much of one frequency is in a block of samples.
+- Tests call the engine directly and render in memory. Almost none need SDL or a file.
+- **No reference recordings.** Every sound test is a measured property.
+
+### Measured checks
+
+| Property | Measurement |
+|---|---|
+| Pitch | A4 with each wave: the strongest frequency is 440 Hz, and osc 2 sits where its semitones and cents say |
+| Detune | Two oscillators a few cents apart pulse in loudness at the difference of their frequencies |
+| Envelopes | Loudness in short windows: silent before the note, at peak after the attack time, at the sustain level after decay, silent after release |
+| Filter | With a saw, harmonics below the cutoff keep their level and those well above fall at about 12 dB per octave; resonance raises those near the cutoff; envelope amount makes the start of a note brighter than the end |
+| Band-limiting | A high saw note has little energy where false tones would land, and clearly less than a naive saw |
+| Clicks | No large jump between neighbouring samples at note end or when a voice is taken |
+| Polyphony | A chord contains all its fundamentals; the 17th note takes the voice the rule says |
+| Headroom | 16 voices at full velocity stay inside the output range |
+| Robustness | No invalid numbers with every knob at its extremes |
+
+### Whole-engine checks
+
+- **Buffer-size independence**: the same song rendered in blocks of 37, 64, 512 or 4096 samples gives identical output, including across the loop point.
+- **Same song, same samples**: two renders are identical.
+- **Live equals offline**: play under `SDL_AUDIODRIVER=dummy`, keep what the callback produced, and compare it with the offline render of the same stretch.
+- **Swap under load**: the same, while songs are swapped in rapidly, to exercise the lock.
+
+### Files
+
+- **WAV writer**: write a file into `scratch/`, read the header and samples back by hand, compare with what went in.
+- **Tune file**: load-then-save gives the same bytes; each kind of bad line is rejected with its line number.
+
+### What the tests cannot say
+
+Whether it sounds good. The numbers cover pitch, loudness, brightness and the absence of clicks and false tones. Judging the sound means copying a rendered WAV to a machine with speakers.
+
+## Not decided yet
+
+- The window layout: where the knobs sit relative to the roll, and how much text there is.
+- The rule for which voice a new note takes when all 16 are busy.
+- Default values for the knobs, and the range of `env_amount`.
+- The WAV sample format, and whether a render ends at the loop end or lets the last release tail ring out.
+- The command-line options.
+- How many undo steps are kept.
