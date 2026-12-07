@@ -2,6 +2,198 @@
 
 ## 2026-12-07
 
+### End of the day: tune files
+
+Where things stand after the tune file work, which came after the end-of-day summary further down. The five entries below this one, newest first, have the detail.
+
+- Built: the tune file reader, `minisynth render`, chords and other notes that sound together, notes cut off at the end of the loop, and `amp_release`. Fixed: `info` on a folder.
+- A tune file can now hold a tempo, a number of bars, three knobs (`osc1_wave`, `amp_attack`, `amp_release`) and any notes that start inside the loop, up to 16 sounding at once. The other 14 knobs are refused by name.
+- A rebuild from nothing gives no compiler warnings and all seven CTest programs pass: `wav`, `measure`, `envelope`, `note`, `oscillator`, `tune` and `cli`. Nothing was failing. The commands in `README.md` all run.
+- The wave commands write the same bytes as at the last commit.
+- `FEATURES.md` is brought up to date. Newly ticked beyond the tune file lines: velocity scales loudness, the release of the envelope, same tune same samples, and robustness for the knobs that are built.
+
+Settled, and no longer "for now":
+
+- The tune file is the format in `DESIGN.md`.
+- A tick goes to its nearest sample.
+- A note written past the end of the loop is cut off there. One that starts at or after the end is refused.
+- A render lets the last release ring out, so the file can be longer than the loop. `DESIGN.md` now says so and no longer lists it as undecided.
+
+Still "for now", and listed in `FEATURES.md` under "To decide":
+
+- Notes are added up with nothing to turn them down, and `render` warns when the file is clipped. This waits for the master level.
+- A 17th note sounding at once is refused. This waits for the rule for which note gives way.
+- The defaults `saw`, 0.005 and 0.3 seconds, the range of the tempo and the bars, and the straight line of the release.
+
+Questions that came up and are now listed there too:
+
+- Whether a note released partway up its attack takes the whole release time or keeps the slope.
+- Whether the same note written twice is two notes.
+- What the reader does with a note length too large to be a number of ticks.
+- What becomes of a release that runs past the end of the loop in loop playback.
+
+Added to "Later": `info` naming more than one pitch, and a render that brings the last release round to the start of the loop.
+
+### Release
+
+`amp_release` works in the tune file. A note now holds to the end of its length and then fades out over that many seconds. The fixed 5 ms fade inside the note is gone from tunes.
+
+Added:
+
+- `amp_release <seconds>` in the instrument, from 0.001 to 5 seconds, the range in `DESIGN.md`.
+- The release in `src/envelope.cpp`: from `release()` on the level falls in a straight line to 0, which it reaches when the release time is up. It falls from the level the note has reached, so a note released halfway up its attack fades from a half, over the whole release time.
+- The wave goes on through the release without a break, so a note is its wave times one envelope: up over `amp_attack`, level to the end of its length, down over `amp_release`.
+- `test_envelope` checks the release, `test_tune` every sample of a note against the wave and the two straight lines worked out by hand, and `test_cli` the release in a file.
+
+Changed:
+
+- A note sounds at its full height to the last sample of its length. Before, its last 5 ms were a fade.
+- The next note may begin while the one before is still fading out. The two are added up like any notes that sound together, and can clip like them.
+- The WAV file is as long as the loop, or longer by as much as the last release runs past the end of it: `2 bars at 120 beats per minute, 4.1 s with 0.1 s of release after the loop, 196800 samples`. When every release is over before the end of the loop the file is the loop, as before.
+- A note cut off at the end of the loop is held to the end of the loop and released there, so its release follows the loop.
+- A note keeps its voice until its release is over. The 17th note sounding at once is counted that way, and the message says so: `counting those still fading out`. A chord of 16 can be followed by another only once its releases are over.
+- That count moved from the reader to `can_play` in `src/render.cpp`, because it now depends on where the samples fall. `render` reports it as `cannot play <file>: line 21: …`. Each note remembers the line it was read from.
+- `tunes/scale.txt` has `amp_release 0.1` and velocities of 0.5, and `tunes/chords.txt` has `amp_release 0.3` and velocities that add up to 0.48 a chord. Two notes, or two chords, sound together for a moment, and stay under full scale.
+- The render makes its notes from the oscillator and the envelope directly. `src/tone.cpp` is used by the wave commands only.
+
+Unchanged:
+
+- The wave commands, with their 5 ms fades and `--attack`: 36 files compared with the last commit, byte for byte.
+
+Measured, for a square on A4 at velocity 0.5 with `amp_release 0.1`, written as `note 96 96` at 133 beats per minute. Its length ends at sample 43308 and the release is 4800 samples:
+
+- For its whole length the file is the test tone `minisynth square A4 2 0.5 --attack 0.005`: 0 of 21654 samples differ, and the last three before the release are 16384, the full height.
+- On the flat parts of the square the release is on the straight line, in sample values against the line: 16377 against 16376.7 after 2 samples, 14745 against 14745.1 after 480, 8185 against 8184.9 after 2402, 1638 against 1638.3 after 4320, 34 against 34.1 after 4790, and 3 against 3.4 at the last. The sample after that is 0, and so is every one to the end of the file.
+- Over all 4800 samples the file is within 1 sample value of the test tone turned down along that line.
+
+Decided for now:
+
+- The release always takes the release time, from whatever level it starts at. It does not keep the slope of a release from the top.
+- A file without `amp_release` gets 0.3 seconds, the value in the design's example. So a tune with no such line rings on after each note.
+- A render lets the last release ring out. `DESIGN.md` leaves this open.
+- The test tones keep their fixed fades.
+
+Known limits:
+
+- With no master level, a note that begins under the release of the one before adds to it: two notes at velocity 0.8 one after the other reach 1.59 with `amp_release 0.5`. The clipping warning says so.
+- Long releases use up voices. Sixteen notes followed by any note on the tick they end on is a 17th and is refused, whatever the release.
+- A release that runs past the end of the loop is written after the loop. It does not come round to the start of the loop, as it would in loop playback.
+
+### `info` on a folder
+
+Fixed:
+
+- `minisynth info` given a folder in place of a WAV file stopped with an uncaught exception. It now prints `could not read <folder>: the file could not be read` and exits with 1, as `render` does for a folder in place of a tune file. The fault was in `read_wav` in `src/wav.cpp`, where a folder opens like a file and fails only when read.
+- `test_wav` and `test_cli` check it. Both stopped at the new check before the fix.
+
+Settled:
+
+- A note that starts at or after the end of the loop stays refused.
+
+### Notes that run past the end of the loop
+
+A note written to last beyond the end of the last bar is now cut off there. It was refused before.
+
+Changed:
+
+- Such a note sounds exactly as if it had been written to end with the loop: it stops at the last sample of the loop and its last 5 ms are the fade. The file is still the loop and no longer.
+- The reader keeps the length the note was written with. The cut is made when the tune is played.
+- The line `render` prints says how many notes were cut: `2 notes, 1 cut off at the end of the loop, 1 bar at 120 beats per minute`.
+- A note that starts at or after the end of the loop is still refused, with its line: none of it would sound.
+- `DESIGN.md` gives the new rule in place of "a note must end at or before the end of the loop".
+
+Measured, for a square on A4 at velocity 0.5 written as `note 288 400` in one bar at 120 beats per minute, so that it starts at sample 72000 and the loop ends 24000 samples later:
+
+- The file is byte for byte the file of `note 288 96`, and its last 24000 samples are those of `minisynth square A4 0.5 0.5 --attack 0.005`.
+- Along the fade the flat parts of the square are on the S-curve, in sample values against the curve: 16384 against 16383.5 with 240 samples to go, 8192 against 8191.7 with 120, 2399 against 2399.3 with 60, 401 against 400.9 with 24, 18 against 17.5 with 5, and 0 at the last sample.
+
+Settled:
+
+- The clipping warning stays as it is for now.
+
+Known limits:
+
+- A cut note gets no release tail. That waits for the release and for the decision on whether a render lets the last tail ring out.
+
+### Chords
+
+Notes in a tune may now sound together. They were refused before.
+
+Added:
+
+- Two or more notes on the same tick play as a chord. A note may also start while others are sounding, or lie inside a longer one. Each note is made as before and they are added up.
+- `render` warns when the notes add up past full scale, and still writes the file: `warning: the notes add up to 2.4 of full scale at their loudest, and 23591 samples were clipped; lower the velocities of the notes that sound together`. That is three square waves on A4 at velocity 0.8, half a second long.
+- `tunes/chords.txt`: four chords of triangles over a bass line, the last one spread out. Its four notes at a time have velocities that add up to 0.95, and the file peaks at 0.8355 of full scale.
+- Chord checks in `test_tune` and `test_cli`.
+
+Measured:
+
+- Sines C4, E4 and G4 on one tick at velocities 0.3, 0.2 and 0.25, in a file at 133 beats per minute: the three pitches are in it at levels 0.3000, 0.2000 and 0.2500, and D4 and C5 at 0.0000.
+- That file against the three test tones added up, laid at the sample the tick goes to: no sample differs by more than 1 of 32767, which is the rounding of each file. One sample early or late, samples differ by up to 1040.
+- In memory, before rounding, notes together equal each note alone added up exactly, for all four waves at 120 and 133 beats per minute.
+
+Changed:
+
+- The reader gives the notes sorted by start, then pitch, as the design writes them. The same notes in another order in the file give the same samples.
+- The usage message says `render` "plays a tune file once through into a WAV file".
+
+Settled:
+
+- The tune file is the format in `DESIGN.md`.
+- A tick goes to its nearest sample.
+
+Decided for now:
+
+- Nothing turns a chord down. The master level with headroom is not built, so a note in a chord is as loud as it is alone, and a one-note tune is still its test tone sample for sample.
+- At most 16 notes may sound at once, the instrument's 16 voices. A 17th is refused with its line, because the rule for which note gives way is not decided. A note that starts on the tick another ends on does not sound with it.
+- The same note written twice is two notes, and twice as loud.
+
+Known limits:
+
+- Three notes at velocity 0.8 can reach 2.4, and everything over full scale is cut flat in the file. The warning says by how much; the cure for now is lower velocities.
+- `info` gives one pitch for a whole file, which says little about chords: for `tunes/chords.txt` it is 97.97 Hz, the G2 in the bass.
+
+### Tune files: notes one after another
+
+The start of the tune file and of rendering one. Built after the end-of-day summary below. A tune can hold single notes with gaps between them; chords and most of the patch are not built yet.
+
+Added:
+
+- `minisynth render <tune.txt> <file.wav>` reads a tune file and plays it once through its loop into a WAV file, at 48000 samples per second.
+- `src/tune.cpp`: the reader for the format in `DESIGN.md`. It takes the `minisynth 1` line, `tempo`, `bars`, and an `instrument` … `end` block with `osc1_wave`, `amp_attack` and `note <start> <length> <pitch> <velocity>` lines. Blank lines, whole-line comments and indentation are free, and `tempo` and `bars` may come before or after the instrument.
+- Every bad line is refused with its number and what was expected, and no WAV file is written: `could not read t.txt: line 5: the pitch of a note must be a name from C0 to B9 such as A4 or C#3 (capital letter, sharps only), not "H4"`.
+- `src/render.cpp`: each note is `osc1_wave` at the note's pitch, with its velocity as the height of the wave. It climbs over `amp_attack` and fades out over the last 5 ms of its length. Between notes the file is silent. The file is exactly as long as the loop: 2 bars at 120 beats per minute are 4 seconds.
+- `tunes/scale.txt`, a C major scale to try it with.
+- `test_tune`, a seventh CTest program, for the reader and for the render in memory, and `render` checks in `test_cli`.
+
+Measured:
+
+- A tune with one note is the test tone of that note sample for sample, followed by silence: `note 0 192 C#3 0.7` at 120 beats per minute with `amp_attack 0.05` against `minisynth <wave> C#3 1 0.7 --attack 0.05`, for all four waves.
+- In `tunes/scale.txt` each of the eight notes measures within 0.02 Hz of its pitch, and every note begins and ends on a sample of exactly zero.
+
+Changed:
+
+- The tone, the attack and the fade moved from `src/cli.cpp` to `src/tone.cpp` so the render can use them, and the number reader to `src/number.cpp`. The wave commands write the same bytes as before: 36 files compared, nine of each wave, with and without `--attack`.
+
+Decided for now:
+
+- The 15 knobs the synth cannot play yet are refused by name (`the knob "cutoff" is not built yet`) rather than read and ignored, so a file never sounds different from what it says. The example in `DESIGN.md` is therefore refused, at its `osc2_wave` line.
+- Notes that sound together are refused too, naming both lines. A note may start on the tick the one before ends on.
+- A file without `osc1_wave` or `amp_attack` gets `saw` and 0.005 seconds, the values in the design's example. `tempo`, `bars` and the instrument must be there.
+- The tempo is 20 to 400 beats per minute and may be a fraction. The bars are a whole number from 1 to 64.
+- Pitches are the names the wave commands take, `C0` to `B9`.
+- Each tick is placed on its nearest sample. At 120 beats per minute a tick is exactly 250 samples.
+- A word may be given only once: a second `tempo`, `bars`, `instrument` or knob line is refused.
+- `render` takes no options. `--attack` belongs to the wave commands; a tune has `amp_attack`.
+
+Known limits:
+
+- There is no release, so a note is silent by the end of its length and its last 5 ms are the fade. A note shorter than 10 ms fades for the second half of its length.
+- An attack longer than a note leaves the note still climbing when it ends.
+- The whole tune is held in memory while it is written. The longest, 64 bars at 20 beats per minute, is 768 seconds.
+- At a tempo where a tick is not a whole number of samples, notes of the same length in ticks can differ by one sample.
+- `info` on a rendered tune gives one pitch, whichever note's is loudest over the file: 349.17 Hz, the F, for `tunes/scale.txt`.
+
 ### End of the day
 
 Where things stand after today's work. The entries below, newest first, have the detail.

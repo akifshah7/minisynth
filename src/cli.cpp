@@ -3,12 +3,15 @@
 #include "envelope.h"
 #include "measure.h"
 #include "note.h"
+#include "number.h"
 #include "oscillator.h"
+#include "render.h"
+#include "tone.h"
+#include "tune.h"
 #include "wav.h"
 
 #include <algorithm>
 #include <cmath>
-#include <cstdlib>
 #include <iomanip>
 #include <ostream>
 #include <sstream>
@@ -26,10 +29,6 @@ constexpr double kMinSeconds = 0.001;
 constexpr double kMaxSeconds = 600.0;
 // Loudness is the peak of the wave as a fraction of full scale.
 constexpr double kDefaultLoudness = 0.5;
-constexpr double kFadeSeconds = 0.005;
-// The range of the amp attack knob in the design.
-constexpr double kMinAttackSeconds = 0.001;
-constexpr double kMaxAttackSeconds = 5.0;
 // The most samples `info` looks at to find the pitch: 21.8 s at 48000.
 constexpr std::size_t kMaxPitchSamples = std::size_t{1} << 20;
 
@@ -40,45 +39,6 @@ struct Tone {
 };
 constexpr Tone kTones[] = {
     {"sine", Wave::Sine}, {"square", Wave::Square}, {"saw", Wave::Saw}, {"triangle", Wave::Triangle}};
-
-std::vector<float> tone(Wave wave, double frequency, double seconds, double amplitude, int sample_rate) {
-    const long count = std::lround(seconds * sample_rate);
-    std::vector<float> samples(static_cast<std::size_t>(count));
-    Oscillator oscillator(wave, frequency, sample_rate);
-    for (float& sample : samples) sample = static_cast<float>(amplitude * oscillator.next());
-    return samples;
-}
-
-// Shapes the start of the tone with the envelope's attack.
-void apply_attack(std::vector<float>& samples, double attack_seconds, int sample_rate) {
-    Envelope envelope(attack_seconds, sample_rate);
-    for (float& sample : samples) sample = static_cast<float>(sample * envelope.next());
-}
-
-// Fades the start and the end to silence along a smooth S-curve, so the tone
-// neither starts nor stops with a click. The first and last samples become
-// exactly zero. A tone too short for two full fades gets two shorter ones.
-// With `fade_in` false the start is left alone.
-void fade_ends(std::vector<float>& samples, int sample_rate, bool fade_in) {
-    const double pi = 3.14159265358979323846;
-    const std::size_t wanted = static_cast<std::size_t>(std::lround(kFadeSeconds * sample_rate));
-    const std::size_t fade = std::min(wanted, samples.size() / 2);
-    for (std::size_t k = 0; k < fade; ++k) {
-        const auto gain = static_cast<float>(
-            0.5 - 0.5 * std::cos(pi * static_cast<double>(k) / static_cast<double>(fade)));
-        if (fade_in) samples[k] *= gain;
-        samples[samples.size() - 1 - k] *= gain;
-    }
-}
-
-bool parse_number(const std::string& text, double& value) {
-    if (text.empty()) return false;
-    char* end = nullptr;
-    const double parsed = std::strtod(text.c_str(), &end);
-    if (end != text.c_str() + text.size() || !std::isfinite(parsed)) return false;
-    value = parsed;
-    return true;
-}
 
 bool parse_sample_rate(const std::string& text, int& sample_rate) {
     double value = 0.0;
@@ -128,6 +88,8 @@ int usage(std::ostream& err) {
         << "           the pitch is a number of Hz or a note name such as A4 or C#3\n"
         << "           --attack makes the start climb in a straight line over that time, "
         << kMinAttackSeconds << " to " << kMaxAttackSeconds << " seconds, in place of the fade in\n"
+        << "       minisynth render <tune.txt> <file.wav>\n"
+        << "           plays a tune file once through into a WAV file\n"
         << "       minisynth info <file.wav>\n"
         << "           prints the length, peak and strongest pitch of a WAV file\n";
     return 2;
@@ -219,7 +181,8 @@ int run_tone(const Tone& kind, const std::vector<std::string>& all_args, std::os
         return 2;
     }
 
-    std::vector<float> samples = tone(kind.wave, pitch_hz, seconds, loudness, sample_rate);
+    const auto count = static_cast<std::size_t>(std::lround(seconds * sample_rate));
+    std::vector<float> samples = tone(kind.wave, pitch_hz, count, loudness, sample_rate);
     if (options.has_attack) apply_attack(samples, options.attack_seconds, sample_rate);
     fade_ends(samples, sample_rate, !options.has_attack);
     if (!write_wav(path, samples, sample_rate)) {
@@ -236,6 +199,59 @@ int run_tone(const Tone& kind, const std::vector<std::string>& all_args, std::os
         << static_cast<double>(samples.size()) / sample_rate << " s, loudness " << loudness << ", ";
     if (options.has_attack) out << "attack " << options.attack_seconds << " s, ";
     out << samples.size() << " samples at " << sample_rate << " per second, 16-bit mono\n";
+    return 0;
+}
+
+int run_render(const std::vector<std::string>& args, std::ostream& out, std::ostream& err) {
+    if (args.size() != 3) return usage(err);
+
+    const std::string& tune_path = args[1];
+    const std::string& path = args[2];
+    Tune tune;
+    std::string error;
+    if (!read_tune(tune_path, tune, error)) {
+        err << "minisynth: could not read " << tune_path << ": " << error << "\n";
+        return 1;
+    }
+    if (!can_play(tune, error)) {
+        err << "minisynth: cannot play " << tune_path << ": " << error << "\n";
+        return 1;
+    }
+
+    const std::vector<float> samples = render_tune(tune);
+    if (!write_wav(path, samples, kEngineSampleRate)) {
+        err << "minisynth: could not write " << path << "\n";
+        return 1;
+    }
+    const auto cut = std::count_if(tune.notes.begin(), tune.notes.end(), [&tune](const TuneNote& note) {
+        return runs_past_loop(tune, note);
+    });
+    out << "wrote " << path << ": " << tune.notes.size() << (tune.notes.size() == 1 ? " note, " : " notes, ");
+    if (cut > 0) out << cut << " cut off at the end of the loop, ";
+    out << tune.bars << (tune.bars == 1 ? " bar at " : " bars at ") << tune.tempo
+        << " beats per minute, " << static_cast<double>(samples.size()) / kEngineSampleRate << " s";
+    // The file is longer than the loop when the last release runs past it.
+    const std::size_t loop = loop_samples(tune);
+    if (samples.size() > loop) {
+        out << " with " << static_cast<double>(samples.size() - loop) / kEngineSampleRate
+            << " s of release after the loop";
+    }
+    out << ", " << samples.size() << " samples at " << kEngineSampleRate << " per second, 16-bit mono\n";
+
+    // The WAV writer clips what is over full scale, which notes added up
+    // can be.
+    double peak = 0.0;
+    std::size_t clipped = 0;
+    for (float sample : samples) {
+        const double height = std::fabs(static_cast<double>(sample));
+        peak = std::max(peak, height);
+        if (height > 1.0) ++clipped;
+    }
+    if (clipped > 0) {
+        err << "minisynth: warning: the notes add up to " << peak << " of full scale at their loudest, and "
+            << clipped << (clipped == 1 ? " sample was" : " samples were")
+            << " clipped; lower the velocities of the notes that sound together\n";
+    }
     return 0;
 }
 
@@ -306,6 +322,7 @@ int run_command_line(const std::vector<std::string>& args, std::ostream& out, st
     for (const Tone& kind : kTones) {
         if (args[0] == kind.name) return run_tone(kind, args, out, err);
     }
+    if (args[0] == "render") return run_render(args, out, err);
     if (args[0] == "info") return run_info(args, out, err);
     return usage(err);
 }

@@ -1,0 +1,22 @@
+minisynth 1
+tempo 120
+bars 2
+
+# A C major scale, one note to a beat. Each note fades out over 0.1 seconds
+# while the next begins, so two sound together for a moment: at velocity 0.5
+# they stay under full scale.
+instrument
+  osc1_wave saw
+  amp_attack 0.005
+  amp_release 0.1
+
+  # note  start  length  pitch  velocity
+  note 0   96 C4 0.5
+  note 96  96 D4 0.5
+  note 192 96 E4 0.5
+  note 288 96 F4 0.5
+  note 384 96 G4 0.5
+  note 480 96 A4 0.5
+  note 576 96 B4 0.5
+  note 672 96 C5 0.5
+end

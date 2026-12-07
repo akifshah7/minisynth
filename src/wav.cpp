@@ -49,8 +49,14 @@ bool read_wav(const std::string& path, Wav& wav, std::string& error) {
         error = "the file could not be opened";
         return false;
     }
-    const std::vector<unsigned char> bytes((std::istreambuf_iterator<char>(file)),
-                                           std::istreambuf_iterator<char>());
+    std::vector<unsigned char> bytes;
+    try {
+        bytes.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+    } catch (const std::ios_base::failure&) {
+        // Reading a folder opens but throws here.
+        error = "the file could not be read";
+        return false;
+    }
 
     if (bytes.size() < 12 || !has_tag(bytes, 0, "RIFF") || !has_tag(bytes, 8, "WAVE")) {
         error = "it is not a WAV file";

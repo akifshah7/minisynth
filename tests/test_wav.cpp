@@ -164,6 +164,12 @@ void test_read_refuses_what_it_cannot_read(const std::string& path, const std::s
     CHECK(!read_wav(dir + "/no-such-file.wav", wav, error));
     CHECK(error.find("could not be opened") != std::string::npos);
 
+    // A folder in place of a file.
+    error.clear();
+    CHECK(!read_wav(dir, wav, error));
+    CHECK(error == "the file could not be read");
+    CHECK(wav.samples.empty());
+
     check_refused(path, "", "not a WAV file");
     check_refused(path, "hello, this is a text file\n", "not a WAV file");
     check_refused(path, "RIFF" + u32(4) + "AVI ", "not a WAV file");

@@ -1,0 +1,948 @@
+#include "check.h"
+#include "measure.h"
+#include "note.h"
+#include "oscillator.h"
+#include "render.h"
+#include "tune.h"
+
+#include <algorithm>
+#include <cmath>
+#include <string>
+#include <vector>
+
+namespace {
+
+const double kPi = 3.14159265358979323846;
+
+// The lines every tune needs around its notes and knobs.
+std::string tune_text(const std::string& instrument_lines, const std::string& tempo = "120",
+                      const std::string& bars = "2") {
+    return "minisynth 1\ntempo " + tempo + "\nbars " + bars + "\ninstrument\n" + instrument_lines +
+           "end\n";
+}
+
+Tune parsed(const std::string& text) {
+    Tune tune;
+    std::string error;
+    CHECK(parse_tune(text, tune, error));
+    CHECK(error.empty());
+    return tune;
+}
+
+// Checks that the text is refused with a reason that begins with `where`
+// and mentions `what`, and that the tune passed in is left alone.
+void check_refused(const std::string& text, const std::string& where, const std::string& what) {
+    Tune tune;
+    tune.bars = 1234;
+    std::string error;
+    const bool read = parse_tune(text, tune, error);
+    CHECK(!read);
+    CHECK(tune.bars == 1234);
+    CHECK(tune.notes.empty());
+    const bool as_expected = error.compare(0, where.size(), where) == 0 &&
+                             error.find(what) != std::string::npos;
+    CHECK(as_expected);
+    if (read || !as_expected) {
+        std::fprintf(stderr, "  for the tune:\n%s  expected \"%s\" ... \"%s\", got \"%s\"\n",
+                     text.c_str(), where.c_str(), what.c_str(), error.c_str());
+    }
+}
+
+void test_reads_tempo_bars_knobs_and_notes() {
+    const Tune tune = parsed("minisynth 1\n"
+                             "tempo 90\n"
+                             "bars 3\n"
+                             "\n"
+                             "instrument\n"
+                             "  osc1_wave square\n"
+                             "  amp_attack 0.25\n"
+                             "  amp_release 0.4\n"
+                             "\n"
+                             "  # note  start  length  pitch  velocity\n"
+                             "  note 0   96  C4 0.8\n"
+                             "  note 96  48  F#3 0.25\n"
+                             "  note 1056 96 A4 1\n"
+                             "end\n");
+    CHECK(tune.tempo == 90.0);
+    CHECK(tune.bars == 3);
+    CHECK(loop_ticks(tune) == 1152);
+    CHECK(tune.osc1_wave == Wave::Square);
+    CHECK(tune.amp_attack == 0.25);
+    CHECK(tune.amp_release == 0.4);
+    CHECK(tune.notes.size() == 3);
+    if (tune.notes.size() != 3) return;
+    CHECK(tune.notes[0].start == 0 && tune.notes[0].length == 96);
+    CHECK(tune.notes[0].pitch == 60 && tune.notes[0].velocity == 0.8);
+    CHECK(tune.notes[1].start == 96 && tune.notes[1].length == 48);
+    CHECK(tune.notes[1].pitch == 54 && tune.notes[1].velocity == 0.25);
+    // The last note ends exactly at the end of the loop.
+    CHECK(tune.notes[2].start == 1056 && tune.notes[2].length == 96);
+    CHECK(tune.notes[2].pitch == 69 && tune.notes[2].velocity == 1.0);
+    // Each note remembers the line it was written on.
+    CHECK(tune.notes[0].line == 11 && tune.notes[1].line == 12 && tune.notes[2].line == 13);
+}
+
+void test_each_wave_name() {
+    CHECK(parsed(tune_text("osc1_wave saw\n")).osc1_wave == Wave::Saw);
+    CHECK(parsed(tune_text("osc1_wave square\n")).osc1_wave == Wave::Square);
+    CHECK(parsed(tune_text("osc1_wave triangle\n")).osc1_wave == Wave::Triangle);
+    CHECK(parsed(tune_text("osc1_wave sine\n")).osc1_wave == Wave::Sine);
+}
+
+void test_missing_knobs_take_their_defaults() {
+    const Tune tune = parsed(tune_text("note 0 96 C4 0.8\n"));
+    CHECK(tune.osc1_wave == Wave::Saw);
+    CHECK(tune.amp_attack == 0.005);
+    CHECK(tune.amp_release == 0.3);
+    CHECK(tune.notes.size() == 1);
+
+    // An instrument may have no notes at all.
+    CHECK(parsed(tune_text("")).notes.empty());
+}
+
+void test_layout_is_free() {
+    // Tabs, spaces at either end, blank lines, comments, Windows line ends
+    // and no line end after the last line.
+    const Tune tune = parsed("minisynth 1\r\n"
+                             "# a comment\r\n"
+                             "   \t  # an indented comment\r\n"
+                             "\r\n"
+                             "\ttempo\t\t150  \r\n"
+                             "instrument\r\n"
+                             "note   0\t24   C#5   0.5\r\n"
+                             "#note 24 24 D5 0.5\r\n"
+                             "  end  \r\n"
+                             "bars 1");
+    CHECK(tune.tempo == 150.0);
+    CHECK(tune.bars == 1);
+    CHECK(tune.notes.size() == 1);
+    CHECK(!tune.notes.empty() && tune.notes[0].pitch == 73);
+
+    // Tempo and bars may come after the instrument, and in either order.
+    const Tune late = parsed("minisynth 1\ninstrument\nnote 700 68 C4 1\nend\nbars 2\ntempo 60.5\n");
+    CHECK(late.tempo == 60.5);
+    CHECK(late.bars == 2);
+    CHECK(late.notes.size() == 1);
+}
+
+void test_notes_come_out_in_playing_order() {
+    const Tune tune = parsed(tune_text("note 192 96 E4 0.3\nnote 0 96 C4 0.1\nnote 96 96 D4 0.2\n"));
+    CHECK(tune.notes.size() == 3);
+    if (tune.notes.size() != 3) return;
+    CHECK(tune.notes[0].pitch == 60 && tune.notes[0].velocity == 0.1);
+    CHECK(tune.notes[1].pitch == 62 && tune.notes[1].velocity == 0.2);
+    CHECK(tune.notes[2].pitch == 64 && tune.notes[2].velocity == 0.3);
+}
+
+void test_limits_of_the_values() {
+    CHECK(parsed(tune_text("", "20")).tempo == 20.0);
+    CHECK(parsed(tune_text("", "400")).tempo == 400.0);
+    CHECK(parsed(tune_text("", "120", "1")).bars == 1);
+    CHECK(parsed(tune_text("", "120", "64")).bars == 64);
+    CHECK(parsed(tune_text("amp_attack 0.001\n")).amp_attack == 0.001);
+    CHECK(parsed(tune_text("amp_attack 5\n")).amp_attack == 5.0);
+    CHECK(parsed(tune_text("amp_release 0.001\n")).amp_release == 0.001);
+    CHECK(parsed(tune_text("amp_release 5\n")).amp_release == 5.0);
+
+    const Tune tune = parsed(tune_text("note 0 1 C0 0\nnote 1 767 B9 1\n"));
+    CHECK(tune.notes.size() == 2);
+    if (tune.notes.size() != 2) return;
+    CHECK(tune.notes[0].length == 1 && tune.notes[0].pitch == 12 && tune.notes[0].velocity == 0.0);
+    CHECK(tune.notes[1].length == 767 && tune.notes[1].pitch == 131 && tune.notes[1].velocity == 1.0);
+}
+
+void test_first_line_must_be_the_format() {
+    check_refused("", "the file is empty", "");
+    check_refused("\nminisynth 1\ntempo 120\n", "line 1: ", "begins with the line \"minisynth 1\"");
+    check_refused("# my tune\nminisynth 1\n", "line 1: ", "begins with the line \"minisynth 1\"");
+    check_refused("tempo 120\nbars 2\n", "line 1: ", "begins with the line \"minisynth 1\"");
+    check_refused("minisynth\n", "line 1: ", "begins with the line \"minisynth 1\"");
+    check_refused("minisynth 1 2\n", "line 1: ", "begins with the line \"minisynth 1\"");
+    check_refused("Minisynth 1\n", "line 1: ", "begins with the line \"minisynth 1\"");
+    check_refused("minisynth 2\ntempo 120\n", "line 1: ", "only format 1 is understood");
+    check_refused("minisynth 1.0\ntempo 120\n", "line 1: ", "only format 1 is understood");
+}
+
+void test_bad_lines_are_refused_with_their_line_number() {
+    // Words that are not in the format, and words in the wrong place.
+    check_refused(tune_text("vibrato 3\n"), "line 5: ", "\"vibrato\" is not a word of the tune file");
+    check_refused(tune_text("Note 0 96 C4 0.8\n"), "line 5: ", "\"Note\" is not a word");
+    check_refused(tune_text("note 0 96 C4 0.8 # the first\n"), "line 5: ", "with 4 values, not 7");
+    check_refused("minisynth 1\ntempo 120\nnote 0 96 C4 0.8\n", "line 3: ",
+                  "\"note\" belongs between \"instrument\" and \"end\"");
+    check_refused("minisynth 1\nosc1_wave saw\n", "line 2: ", "\"osc1_wave\" belongs between");
+    check_refused("minisynth 1\ncutoff 800\n", "line 2: ", "\"cutoff\" belongs between");
+    check_refused("minisynth 1\n\nend\n", "line 3: ", "\"end\" belongs between");
+    check_refused(tune_text("tempo 100\n"), "line 5: ", "\"tempo\" belongs outside the instrument");
+    check_refused(tune_text("bars 4\n"), "line 5: ", "\"bars\" belongs outside the instrument");
+
+    // Tempo and bars.
+    for (const char* bad : {"19.9", "400.5", "0", "-120", "fast", "120bpm", "nan", "inf"}) {
+        check_refused(tune_text("", bad), "line 2: ", "the tempo must be a number of beats per minute from 20 to 400");
+    }
+    check_refused(tune_text("", ""), "line 2: ", "\"tempo\" is followed by one value, not none");
+    check_refused(tune_text("", "120 4"), "line 2: ", "\"tempo\" is followed by one value, not 2");
+    for (const char* bad : {"0", "65", "1.5", "2.0", "-1", "+2", "two", "99999999999999999999"}) {
+        check_refused(tune_text("", "120", bad), "line 3: ", "bars must be a whole number from 1 to 64");
+    }
+    check_refused(tune_text("", "120", ""), "line 3: ", "\"bars\" is followed by one value, not none");
+    check_refused("minisynth 1\ntempo 120\nbars 2\n\ntempo 120\n", "line 5: ",
+                  "\"tempo\" is already given on line 2");
+    check_refused("minisynth 1\ntempo 120\nbars 2\ninstrument\nend\nbars 2\n", "line 6: ",
+                  "\"bars\" is already given on line 3");
+
+    // The instrument and its end.
+    check_refused("minisynth 1\ninstrument 1\n", "line 2: ", "\"instrument\" stands alone");
+    check_refused(tune_text("end now\n"), "line 5: ", "\"end\" stands alone");
+    check_refused(tune_text("instrument\n"), "line 5: ", "the instrument that begins on line 4 has no \"end\" yet");
+    check_refused(tune_text("") + "instrument\nend\n", "line 6: ",
+                  "there is already an instrument on line 4");
+
+    // The three knobs that are built.
+    for (const char* bad : {"Saw", "sin", "noise", "0", "saw,"}) {
+        check_refused(tune_text(std::string("osc1_wave ") + bad + "\n"), "line 5: ",
+                      "osc1_wave must be saw, square, triangle or sine");
+    }
+    check_refused(tune_text("osc1_wave\n"), "line 5: ", "\"osc1_wave\" is followed by one value, not none");
+    check_refused(tune_text("osc1_wave saw square\n"), "line 5: ", "is followed by one value, not 2");
+    for (const char* bad : {"0", "0.0009", "5.001", "-0.1", "quick", "0.1s"}) {
+        check_refused(tune_text(std::string("amp_attack ") + bad + "\n"), "line 5: ",
+                      "amp_attack must be a number of seconds from 0.001 to 5");
+    }
+    for (const char* bad : {"0", "0.0009", "5.001", "-0.1", "slow", "0.1s"}) {
+        check_refused(tune_text(std::string("amp_release ") + bad + "\n"), "line 5: ",
+                      "amp_release must be a number of seconds from 0.001 to 5");
+    }
+    check_refused(tune_text("amp_release\n"), "line 5: ", "\"amp_release\" is followed by one value, not none");
+    check_refused(tune_text("amp_release 0.1\nnote 0 96 C4 0.8\namp_release 0.1\n"), "line 7: ",
+                  "\"amp_release\" is already given on line 5");
+    check_refused(tune_text("osc1_wave saw\nnote 0 96 C4 0.8\nosc1_wave saw\n"), "line 7: ",
+                  "\"osc1_wave\" is already given on line 5");
+    check_refused(tune_text("amp_attack 0.1\namp_attack 0.2\n"), "line 6: ",
+                  "\"amp_attack\" is already given on line 5");
+
+    // The values of a note.
+    check_refused(tune_text("note\n"), "line 5: ", "with 4 values, not none");
+    check_refused(tune_text("note 0 96 C4\n"), "line 5: ", "with 4 values, not 3");
+    check_refused(tune_text("note 0 96 C4 0.8 1\n"), "line 5: ", "with 4 values, not 5");
+    for (const char* bad : {"-1", "0.5", "1e2", "+0", "C4", "0x10"}) {
+        check_refused(tune_text(std::string("note ") + bad + " 96 C4 0.8\n"), "line 5: ",
+                      "the start of a note must be a whole number of ticks, 0 or more");
+    }
+    for (const char* bad : {"0", "-96", "47.5", "long"}) {
+        check_refused(tune_text(std::string("note 0 ") + bad + " C4 0.8\n"), "line 5: ",
+                      "the length of a note must be a whole number of ticks, 1 or more");
+    }
+    for (const char* bad : {"c4", "Bb3", "E#4", "C10", "60", "261.63", "C"}) {
+        check_refused(tune_text(std::string("note 0 96 ") + bad + " 0.8\n"), "line 5: ",
+                      "the pitch of a note must be a name from C0 to B9");
+    }
+    for (const char* bad : {"-0.1", "1.01", "127", "loud", "nan"}) {
+        check_refused(tune_text(std::string("note 0 96 C4 ") + bad + "\n"), "line 5: ",
+                      "the velocity of a note must be a number from 0 to 1");
+    }
+    // The line is counted through blank lines and comments.
+    check_refused(tune_text("\n# a comment\n\nnote 0 96 C4 0.8\nnote 96 96 H4 0.8\n"), "line 9: ",
+                  "not \"H4\"");
+}
+
+void test_knobs_not_built_yet_are_refused_by_name() {
+    for (const char* knob :
+         {"osc2_wave", "osc2_pitch", "osc2_detune", "mix", "cutoff", "resonance", "env_amount",
+          "amp_decay", "amp_sustain", "filter_attack", "filter_decay", "filter_sustain",
+          "filter_release", "volume"}) {
+        check_refused(tune_text("osc1_wave saw\n" + std::string(knob) + " 0.5\n"), "line 6: ",
+                      "the knob \"" + std::string(knob) +
+                          "\" is not built yet; only osc1_wave, amp_attack and amp_release are");
+    }
+}
+
+void test_what_is_missing_is_refused() {
+    check_refused("minisynth 1\n", "there is no \"tempo\" line", "");
+    check_refused("minisynth 1\nbars 2\ninstrument\nend\n", "there is no \"tempo\" line", "");
+    check_refused("minisynth 1\ntempo 120\ninstrument\nend\n", "there is no \"bars\" line", "");
+    check_refused("minisynth 1\ntempo 120\nbars 2\n", "there is no \"instrument\"", "");
+    check_refused("minisynth 1\ntempo 120\nbars 2\n\ninstrument\n  note 0 96 C4 0.8\n", "line 5: ",
+                  "this \"instrument\" has no \"end\"");
+}
+
+void test_a_note_may_run_past_the_end_of_the_loop() {
+    // It keeps the length it was written with. The loop is 768 ticks.
+    const Tune tune = parsed(tune_text("note 0 96 C4 0.8\nnote 672 97 C4 0.8\nnote 767 5000 E4 0.8\n"));
+    CHECK(tune.notes.size() == 3);
+    if (tune.notes.size() == 3) {
+        CHECK(!runs_past_loop(tune, tune.notes[0]));
+        CHECK(tune.notes[1].length == 97 && runs_past_loop(tune, tune.notes[1]));
+        CHECK(tune.notes[2].length == 5000 && runs_past_loop(tune, tune.notes[2]));
+    }
+    // One that ends exactly with the loop does not run past it.
+    const Tune exact = parsed(tune_text("note 672 96 C4 0.8\nnote 0 768 E4 0.1\n"));
+    CHECK(exact.notes.size() == 2);
+    for (const TuneNote& note : exact.notes) CHECK(!runs_past_loop(exact, note));
+    // A length far too large to be ticks is still only a long note.
+    const Tune huge = parsed(tune_text("note 0 4294967297 C4 0.8\nnote 5 99999999999999999999999 D4 0.1\n"));
+    CHECK(huge.notes.size() == 2);
+    for (const TuneNote& note : huge.notes) CHECK(runs_past_loop(huge, note));
+}
+
+void test_a_note_must_start_inside_the_loop() {
+    CHECK(parsed(tune_text("note 767 1 C4 0.8\n")).notes.size() == 1);
+    check_refused(tune_text("note 0 96 C4 0.8\nnote 768 1 C4 0.8\n"), "line 6: ",
+                  "the note starts at or after the end of the loop, which is at tick 768 (2 bars)");
+    check_refused(tune_text("note 900 96 C4 0.8\n"), "line 5: ", "starts at or after the end of the loop");
+    check_refused(tune_text("note 384 1 C4 0.8\n", "120", "1"), "line 5: ", "at tick 384 (1 bar)");
+    // The loop length counts even when it is given after the notes.
+    check_refused("minisynth 1\ntempo 120\ninstrument\nnote 384 96 C4 0.8\nend\nbars 1\n", "line 4: ",
+                  "starts at or after the end of the loop");
+    // Numbers far too large to be ticks.
+    check_refused(tune_text("note 99999999999999999999999 96 C4 0.8\n"), "line 5: ", "starts at or after");
+    check_refused(tune_text("note 2147483647 2147483647 C4 0.8\n"), "line 5: ", "starts at or after");
+}
+
+// The lines of `count` notes that start on the same tick, a semitone apart.
+std::string chord_lines(int count, int start, int length) {
+    const char* names[] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+    std::string lines;
+    for (int k = 0; k < count; ++k) {
+        lines += "note " + std::to_string(start) + " " + std::to_string(length) + " " + names[k % 12] +
+                 std::to_string(3 + k / 12) + " 0.05\n";
+    }
+    return lines;
+}
+
+void test_notes_may_sound_together() {
+    // A chord: three notes on one tick. They come out by start, then pitch.
+    const Tune chord = parsed(tune_text("note 384 384 G4 0.9\nnote 0 96 C4 0.8\nnote 384 384 C4 0.7\n"
+                                        "note 384 384 E4 0.6\n"));
+    CHECK(chord.notes.size() == 4);
+    if (chord.notes.size() == 4) {
+        CHECK(chord.notes[0].start == 0 && chord.notes[0].pitch == 60);
+        CHECK(chord.notes[1].start == 384 && chord.notes[1].pitch == 60 && chord.notes[1].velocity == 0.7);
+        CHECK(chord.notes[2].start == 384 && chord.notes[2].pitch == 64 && chord.notes[2].velocity == 0.6);
+        CHECK(chord.notes[3].start == 384 && chord.notes[3].pitch == 67 && chord.notes[3].velocity == 0.9);
+        CHECK(chord.notes[0].line == 6 && chord.notes[1].line == 7 && chord.notes[2].line == 8 &&
+              chord.notes[3].line == 5);
+    }
+
+    // A note may also start while another is sounding, or lie inside one.
+    CHECK(parsed(tune_text("note 0 96 C4 0.8\nnote 95 96 E4 0.8\n")).notes.size() == 2);
+    CHECK(parsed(tune_text("note 0 384 C4 0.8\nnote 96 24 E4 0.8\nnote 200 24 G4 0.8\n")).notes.size() == 3);
+    // The same note twice is two notes.
+    CHECK(parsed(tune_text("note 0 96 C4 0.4\nnote 0 96 C4 0.4\n")).notes.size() == 2);
+}
+
+// --- Playing a tune ---
+
+// A tune with the given release and notes, which begin on line 6.
+std::string voices_text(const std::string& release, const std::string& note_lines) {
+    return tune_text("amp_release " + release + "\n" + note_lines);
+}
+
+bool playable(const std::string& text) {
+    std::string error;
+    const bool can = can_play(parsed(text), error);
+    CHECK(can == error.empty());
+    return can;
+}
+
+// Checks that the text is read but cannot be played, for a reason that
+// begins with `where` and mentions `what`.
+void check_unplayable(const std::string& text, const std::string& where, const std::string& what) {
+    std::string error;
+    const bool can = can_play(parsed(text), error);
+    CHECK(!can);
+    const bool as_expected = error.compare(0, where.size(), where) == 0 &&
+                             error.find(what) != std::string::npos;
+    CHECK(as_expected);
+    if (can || !as_expected) {
+        std::fprintf(stderr, "  for the tune:\n%s  expected \"%s\" ... \"%s\", got \"%s\"\n",
+                     text.c_str(), where.c_str(), what.c_str(), error.c_str());
+    }
+}
+
+// At 120 beats per minute a tick is 250 samples, and a release of 0.001
+// seconds is 48.
+void test_only_16_notes_may_sound_at_once() {
+    CHECK(playable(voices_text("0.001", chord_lines(16, 0, 96))));
+    // The 17th is refused: lines 6 to 21 hold the first 16.
+    check_unplayable(voices_text("0.001", chord_lines(17, 0, 96)), "line 22: ",
+                     "this is the 17th note sounding at once, counting those still fading out; "
+                     "the instrument has 16 voices");
+    check_unplayable(voices_text("0.001", chord_lines(16, 0, 96) + "note 95 96 C6 0.5\n"), "line 22: ",
+                     "the 17th note");
+
+    // Notes are counted in the order they start, not the order they are
+    // written: the long note on line 22 starts first, so the last of the 16
+    // on lines 6 to 21 is the 17th.
+    check_unplayable(voices_text("0.001", chord_lines(16, 96, 96) + "note 0 192 C6 0.5\n"), "line 21: ",
+                     "the 17th note");
+    // 15 held notes leave one voice for a run of short ones with a tick
+    // between them.
+    CHECK(playable(voices_text("0.001", chord_lines(15, 0, 768) + "note 0 96 C6 0.5\nnote 97 95 D6 0.5\n"
+                                                                 "note 193 95 E6 0.5\n")));
+
+    // A tune that was not read from a file has no line to name.
+    Tune tune;
+    tune.amp_release = 0.001;
+    for (int k = 0; k < 17; ++k) tune.notes.push_back({0, 96, 48 + k, 0.05});
+    std::string error;
+    CHECK(!can_play(tune, error));
+    CHECK(error.find("this is the 17th note sounding at once") == 0);
+    tune.notes.pop_back();
+    CHECK(can_play(tune, error));
+}
+
+void test_a_note_keeps_its_voice_until_its_release_is_over() {
+    // The 16 notes end on tick 96, sample 24000, and fade out over 48
+    // samples. A note on that tick starts while they do; one a tick later,
+    // at sample 24250, does not.
+    check_unplayable(voices_text("0.001", chord_lines(16, 0, 96) + "note 96 96 C6 0.5\n"), "line 22: ",
+                     "the 17th note");
+    CHECK(playable(voices_text("0.001", chord_lines(16, 0, 96) + "note 97 96 C6 0.5\n")));
+    CHECK(playable(voices_text("0.001", chord_lines(16, 0, 96) + chord_lines(16, 97, 96))));
+    check_unplayable(voices_text("0.001", chord_lines(15, 0, 768) + "note 0 96 C6 0.5\nnote 97 95 D6 0.5\n"
+                                                                     "note 192 96 E6 0.5\n"),
+                     "line 23: ", "the 17th note");
+
+    // A release of 0.25 seconds is 12000 samples, 48 ticks: the voices are
+    // free again on tick 144 and not on tick 143.
+    check_unplayable(voices_text("0.25", chord_lines(16, 0, 96) + "note 143 96 C6 0.5\n"), "line 22: ",
+                     "the 17th note");
+    CHECK(playable(voices_text("0.25", chord_lines(16, 0, 96) + "note 144 96 C6 0.5\n")));
+
+    // Without an amp_release line the release is 0.3 seconds, 14400
+    // samples, which is over by sample 38400: after tick 153, before 154.
+    check_unplayable(tune_text(chord_lines(16, 0, 96) + "note 153 96 C6 0.5\n"), "line 21: ", "the 17th note");
+    CHECK(playable(tune_text(chord_lines(16, 0, 96) + "note 154 96 C6 0.5\n")));
+
+    // Releases that run past the end of the loop are in nobody's way.
+    CHECK(playable(voices_text("5", chord_lines(16, 0, 768))));
+}
+
+Tune one_bar_of(Wave wave, double tempo = 120.0) {
+    Tune tune;
+    tune.tempo = tempo;
+    tune.bars = 1;
+    tune.osc1_wave = wave;
+    tune.amp_attack = 0.005;
+    tune.amp_release = 0.001;  // 48 samples
+    return tune;
+}
+
+// The strongest pitch between two sample positions.
+Pitch pitch_between(const std::vector<float>& samples, std::size_t from, std::size_t to) {
+    return strongest_frequency(samples.data() + from, to - from, kEngineSampleRate);
+}
+
+double peak_between(const std::vector<float>& samples, std::size_t from, std::size_t to) {
+    double peak = 0.0;
+    for (std::size_t n = from; n < to; ++n) peak = std::max(peak, std::fabs(static_cast<double>(samples[n])));
+    return peak;
+}
+
+bool silent_between(const std::vector<float>& samples, std::size_t from, std::size_t to) {
+    return std::all_of(samples.begin() + static_cast<std::ptrdiff_t>(from),
+                       samples.begin() + static_cast<std::ptrdiff_t>(to),
+                       [](float sample) { return sample == 0.0f; });
+}
+
+void test_length_is_the_loop() {
+    struct Case {
+        double tempo;
+        int bars;
+        std::size_t samples;
+    };
+    // A bar is 4 beats, and a beat at 120 is half a second.
+    for (const Case& c : {Case{120.0, 1, 96000}, Case{120.0, 2, 192000}, Case{60.0, 1, 192000},
+                          Case{90.0, 3, 384000}, Case{400.0, 1, 28800}, Case{20.0, 1, 576000},
+                          Case{133.0, 1, 86617}}) {
+        Tune tune = one_bar_of(Wave::Sine, c.tempo);
+        tune.bars = c.bars;
+        CHECK(loop_samples(tune) == c.samples);
+        const std::vector<float> samples = render_tune(tune);
+        CHECK(samples.size() == c.samples);
+        CHECK(silent_between(samples, 0, samples.size()));  // no notes
+    }
+}
+
+// One bar at 120 beats per minute is 96000 samples. The sound is that long,
+// or as much longer as the last release needs.
+void test_the_last_release_rings_out_past_the_loop() {
+    struct Case {
+        int start;
+        int length;
+        double release;
+        std::size_t samples;
+    };
+    for (const Case& c : {
+             Case{288, 96, 0.3, 96000 + 14400},  // ends with the loop: the whole release follows
+             Case{0, 96, 0.3, 96000},            // over long before the end
+             Case{0, 326, 0.3, 96000},           // over 100 samples before the end
+             Case{0, 327, 0.3, 96150},           // 150 samples past it
+             Case{288, 96, 0.001, 96048},
+             Case{288, 96, 5.0, 96000 + 240000},
+             Case{288, 96, 0.00101, 96049},        // 48.48 samples
+             Case{288, 5000, 0.25, 96000 + 12000}, // cut off at the end of the loop
+         }) {
+        Tune tune = one_bar_of(Wave::Sine);
+        tune.amp_release = c.release;
+        tune.notes.push_back({c.start, c.length, 69, 0.5});
+        const std::vector<float> samples = render_tune(tune);
+        CHECK(samples.size() == c.samples);
+        if (c.samples > 96000 && samples.size() == c.samples) {
+            CHECK(peak_between(samples, 96000, samples.size()) > 0.0);
+            CHECK(std::fabs(samples.back()) < 0.5 * 0.03);  // nearly silent by the last sample
+        }
+    }
+}
+
+// At 120 beats per minute a tick is 250 samples and a beat 24000.
+void test_each_note_sounds_at_its_pitch_in_its_place(Wave wave, double level_of_height) {
+    Tune tune = one_bar_of(wave);
+    const int pitches[] = {60, 64, 67, 72};  // C4 E4 G4 C5
+    for (int k = 0; k < 4; ++k) tune.notes.push_back({96 * k, 96, pitches[k], 0.5});
+
+    const std::vector<float> samples = render_tune(tune);
+    CHECK(samples.size() == 96048);
+    if (samples.size() != 96048) return;
+    for (std::size_t k = 0; k < 4; ++k) {
+        // Measured clear of the attack and of the release of the note before.
+        const Pitch pitch = pitch_between(samples, 24000 * k + 480, 24000 * (k + 1) - 480);
+        CHECK(pitch.found);
+        CHECK(std::fabs(pitch.hz - note_hz(pitches[k])) <= 0.02);
+        CHECK(std::fabs(pitch.level - 0.5 * level_of_height) <= 0.005 * level_of_height);
+    }
+}
+
+void test_gaps_are_silent() {
+    Tune tune = one_bar_of(Wave::Saw);
+    tune.notes.push_back({48, 48, 69, 0.8});   // samples 12000 to 24000, then 48 of release
+    tune.notes.push_back({240, 24, 57, 0.8});  // samples 60000 to 66000, then 48 of release
+
+    const std::vector<float> samples = render_tune(tune);
+    CHECK(samples.size() == 96000);
+    if (samples.size() != 96000) return;
+    CHECK(silent_between(samples, 0, 12001));  // a note begins at zero
+    CHECK(samples[12001] != 0.0f);
+    CHECK(samples[24047] != 0.0f);
+    CHECK(silent_between(samples, 24048, 60001));
+    CHECK(samples[60001] != 0.0f);
+    CHECK(samples[66047] != 0.0f);
+    CHECK(silent_between(samples, 66048, 96000));
+    CHECK(std::fabs(pitch_between(samples, 12480, 23520).hz - 440.0) <= 0.02);
+    CHECK(std::fabs(pitch_between(samples, 60480, 65520).hz - 220.0) <= 0.05);
+}
+
+void test_velocity_is_the_height_of_the_note() {
+    Tune tune = one_bar_of(Wave::Sine);
+    const double velocities[] = {0.25, 1.0, 0.0, 0.6};
+    for (int k = 0; k < 4; ++k) tune.notes.push_back({96 * k, 96, 69, velocities[k]});
+
+    const std::vector<float> samples = render_tune(tune);
+    CHECK(samples.size() == 96048);
+    if (samples.size() != 96048) return;
+    for (std::size_t k = 0; k < 4; ++k) {
+        const std::size_t from = 24000 * k + 480;
+        const std::size_t to = 24000 * (k + 1) - 480;
+        CHECK(std::fabs(peak_between(samples, from, to) - velocities[k]) <= 1e-4);
+        CHECK(std::fabs(level_at(samples.data() + from, to - from, kEngineSampleRate, 440.0) -
+                        velocities[k]) <= 0.002);
+    }
+    CHECK(silent_between(samples, 48048, 72000));  // velocity 0, after the release of the note before
+    // Nothing is louder than the loudest velocity.
+    CHECK(peak_between(samples, 0, samples.size()) <= 1.0);
+}
+
+// What one note should be, worked out here from the oscillator and the two
+// straight lines: the wave at its height, times a climb from 0 to 1 over
+// the attack, then 1 to the end of the note's length, then a fall to 0 over
+// the release from wherever the climb had got to.
+std::vector<float> note_by_hand(Wave wave, int pitch, double velocity, std::size_t held,
+                                double attack_samples, double release_samples, std::size_t count) {
+    std::vector<float> samples(count);
+    Oscillator oscillator(wave, note_hz(pitch), kEngineSampleRate);
+    const double reached = std::min(1.0, static_cast<double>(held) / attack_samples);
+    for (std::size_t n = 0; n < count; ++n) {
+        double level = std::min(1.0, static_cast<double>(n) / attack_samples);
+        if (n >= held) {
+            level = std::max(0.0, reached * (1.0 - static_cast<double>(n - held) / release_samples));
+        }
+        samples[n] = static_cast<float>(static_cast<float>(velocity * oscillator.next()) * level);
+    }
+    return samples;
+}
+
+void test_a_note_is_its_wave_with_attack_hold_and_release(Wave wave) {
+    struct Case {
+        double attack;
+        double release;
+        int length;  // ticks of 250 samples
+    };
+    for (const Case& c : {
+             Case{0.005, 0.1, 96},  // 240 samples up, held to 24000, 4800 down
+             Case{1.0, 0.05, 96},   // released halfway up its climb, from 0.5
+             Case{0.001, 0.001, 1},
+             Case{0.02, 5.0, 48},   // a release far longer than the loop
+             Case{5.0, 5.0, 384},
+             Case{0.3, 0.0125, 100},
+         }) {
+        Tune tune = one_bar_of(wave);
+        tune.amp_attack = c.attack;
+        tune.amp_release = c.release;
+        tune.notes.push_back({0, c.length, 61, 0.7});
+
+        const std::vector<float> samples = render_tune(tune);
+        const auto held = static_cast<std::size_t>(250 * c.length);
+        const auto release = static_cast<std::size_t>(std::lround(c.release * 48000.0));
+        CHECK(samples.size() == std::max<std::size_t>(96000, held + release));
+        if (samples.size() < held + release) continue;
+
+        const std::vector<float> expected =
+            note_by_hand(wave, 61, 0.7, held, c.attack * 48000.0, c.release * 48000.0, held + release);
+        double furthest = 0.0;
+        for (std::size_t n = 0; n < expected.size(); ++n) {
+            furthest = std::max(furthest, std::fabs(static_cast<double>(samples[n]) - expected[n]));
+        }
+        CHECK(furthest <= 1e-6);
+        CHECK(silent_between(samples, held + release, samples.size()));
+        CHECK(peak_between(samples, held, held + release) > 0.0);
+    }
+}
+
+// The release read off a square, whose flat parts show the level directly.
+// The note is A4 at 0.8 for 24000 samples with 4800 samples of release.
+void test_release_is_a_straight_fall_after_the_notes_length() {
+    Tune tune = one_bar_of(Wave::Square);
+    tune.amp_release = 0.1;
+    tune.notes.push_back({0, 96, 69, 0.8});
+
+    const std::vector<float> samples = render_tune(tune);
+    CHECK(samples.size() == 96000);
+    if (samples.size() != 96000) return;
+    const auto height = [&samples](std::size_t n) { return std::fabs(static_cast<double>(samples[n])); };
+
+    // The note is at its full height right up to the end of its length:
+    // nothing fades inside it.
+    CHECK(std::fabs(peak_between(samples, 23760, 24000) - 0.8) <= 1e-6);
+    CHECK(std::fabs(height(23990) - 0.8) <= 1e-6);
+    // Then it comes down by the same amount every sample, to nothing 4800
+    // samples later. These samples are on flat parts of the square.
+    CHECK(std::fabs(height(24000 + 10) - 0.8 * 4790.0 / 4800.0) <= 1e-6);
+    CHECK(std::fabs(height(24000 + 1210) - 0.8 * 3590.0 / 4800.0) <= 1e-6);
+    CHECK(std::fabs(height(24000 + 2410) - 0.8 * 2390.0 / 4800.0) <= 1e-6);
+    CHECK(std::fabs(height(24000 + 3610) - 0.8 * 1190.0 / 4800.0) <= 1e-6);
+    CHECK(std::fabs(height(24000 + 4790) - 0.8 * 10.0 / 4800.0) <= 1e-6);
+    double worst_over = 0.0;
+    for (std::size_t j = 0; j < 4800; ++j) {
+        worst_over = std::max(worst_over, height(24000 + j) - 0.8 * (4800.0 - static_cast<double>(j)) / 4800.0);
+    }
+    CHECK(worst_over <= 1e-6);
+    CHECK(silent_between(samples, 28800, 96000));
+}
+
+// The largest difference between neighbouring samples from `from` up to `to`.
+double largest_step(const std::vector<float>& samples, std::size_t from, std::size_t to) {
+    double largest = 0.0;
+    for (std::size_t n = from + 1; n < to; ++n) {
+        largest = std::max(largest, std::fabs(static_cast<double>(samples[n]) - samples[n - 1]));
+    }
+    return largest;
+}
+
+// With the fastest attack and the fastest release, 48 samples each, one
+// note fades out while the next fades in. None of these notes ends where
+// its wave crosses zero, so without the release each would stop with a
+// step of up to its height.
+void test_no_click_where_notes_meet_or_end() {
+    Tune tune = one_bar_of(Wave::Sine);
+    tune.amp_attack = 0.001;
+    const int pitches[] = {76, 67, 74, 60};  // E5 G4 D5 C4
+    for (int k = 0; k < 3; ++k) tune.notes.push_back({96 * k, 96, pitches[k], 1.0});
+    tune.notes.push_back({288, 50, pitches[3], 1.0});  // ends in the open, at sample 84500
+
+    const std::vector<float> samples = render_tune(tune);
+    CHECK(samples.size() == 96000);
+    if (samples.size() != 96000) return;
+    CHECK(peak_between(samples, 23990, 24000) > 0.3);
+    CHECK(peak_between(samples, 84490, 84500) > 0.3);
+    // A sine never moves faster than this from one sample to the next. The
+    // climb and the fall each add at most a 48th of the height.
+    const double sine_step = 2.0 * kPi * note_hz(76) / kEngineSampleRate;
+    CHECK(largest_step(samples, 0, samples.size()) <= sine_step + 2.0 / 48.0);
+    CHECK(largest_step(samples, 84400, 84600) <= 2.0 * kPi * note_hz(60) / kEngineSampleRate + 1.0 / 48.0);
+    CHECK(silent_between(samples, 84548, 96000));
+}
+
+void test_every_note_gets_the_attack() {
+    Tune tune = one_bar_of(Wave::Sine);
+    tune.amp_attack = 0.1;  // 4800 samples
+    tune.notes.push_back({0, 96, 69, 0.8});
+    tune.notes.push_back({192, 96, 81, 0.4});
+
+    const std::vector<float> samples = render_tune(tune);
+    CHECK(samples.size() == 96000);
+    if (samples.size() != 96000) return;
+    struct Sounded {
+        std::size_t begin;
+        double velocity;
+    };
+    for (const Sounded& note : {Sounded{0, 0.8}, Sounded{48000, 0.4}}) {
+        // The climb is a straight line: a quarter of the height a quarter of
+        // the way through, and so on, then the full height.
+        for (int quarter = 1; quarter <= 4; ++quarter) {
+            const double peak =
+                peak_between(samples, note.begin + 1200 * (quarter - 1), note.begin + 1200 * quarter);
+            CHECK(peak <= note.velocity * quarter / 4.0);
+            CHECK(peak >= note.velocity * (quarter / 4.0 - 0.03));
+        }
+        CHECK(std::fabs(peak_between(samples, note.begin + 4800, note.begin + 24000) - note.velocity) <= 1e-4);
+    }
+}
+
+// Three sines on one tick. Each is in the sound at its own height, and a
+// pitch that was not asked for is not.
+void test_a_chord_holds_all_its_notes() {
+    Tune tune = one_bar_of(Wave::Sine);
+    tune.notes.push_back({0, 192, 60, 0.3});   // C4
+    tune.notes.push_back({0, 192, 64, 0.2});   // E4
+    tune.notes.push_back({0, 192, 67, 0.25});  // G4
+    tune.notes.push_back({288, 96, 67, 0.5});  // a single G4 afterwards
+
+    const std::vector<float> samples = render_tune(tune);
+    CHECK(samples.size() == 96048);
+    if (samples.size() != 96048) return;
+    const auto level = [&samples](std::size_t from, std::size_t to, int pitch) {
+        return level_at(samples.data() + from, to - from, kEngineSampleRate, note_hz(pitch));
+    };
+    CHECK(std::fabs(level(480, 47520, 60) - 0.3) <= 0.001);
+    CHECK(std::fabs(level(480, 47520, 64) - 0.2) <= 0.001);
+    CHECK(std::fabs(level(480, 47520, 67) - 0.25) <= 0.001);
+    CHECK(level(480, 47520, 62) <= 0.0005);  // D4
+    CHECK(level(480, 47520, 72) <= 0.0005);  // C5
+    // The three never line up to more than their heights added.
+    CHECK(peak_between(samples, 0, 48048) <= 0.75);
+    CHECK(peak_between(samples, 0, 48048) >= 0.55);
+    CHECK(silent_between(samples, 48048, 72001));
+    CHECK(std::fabs(level(72480, 95520, 67) - 0.5) <= 0.001);
+    CHECK(level(72480, 95520, 60) <= 0.0005);
+}
+
+// Notes that start together, overlap, lie inside one another or begin in
+// the release of another: the sound is each note as it would be alone,
+// added up, sample for sample.
+void test_notes_together_are_each_alone_added_up(Wave wave, double tempo) {
+    Tune tune = one_bar_of(wave, tempo);
+    tune.amp_attack = 0.03;
+    tune.amp_release = 0.2;
+    tune.notes.push_back({0, 192, 60, 0.3});
+    tune.notes.push_back({96, 48, 64, 0.2});    // inside the first
+    tune.notes.push_back({96, 200, 67, 0.25});  // starts with the second, outlasts the first
+    tune.notes.push_back({288, 96, 55, 0.15});  // starts 8 ticks before the third ends
+    tune.notes.push_back({300, 84, 72, 0.4});   // starts in the release of the third
+    tune.notes.push_back({300, 84, 72, 0.4});   // the same note twice
+
+    const std::vector<float> together = render_tune(tune);
+    CHECK(together.size() == loop_samples(tune) + 9600);  // the last three end with the loop
+    std::vector<float> added(together.size(), 0.0f);
+    for (const TuneNote& note : tune.notes) {
+        Tune alone = tune;
+        alone.notes = {note};
+        const std::vector<float> samples = render_tune(alone);
+        CHECK(samples.size() <= added.size());
+        if (samples.size() > added.size()) return;
+        for (std::size_t n = 0; n < samples.size(); ++n) added[n] += samples[n];
+    }
+    CHECK(together == added);
+    CHECK(peak_between(together, 0, together.size()) > 0.5);  // louder than any one note
+}
+
+void test_the_order_in_the_file_does_not_change_the_sound() {
+    const std::string head = "osc1_wave saw\namp_attack 0.01\namp_release 0.2\n";
+    const Tune one = parsed(tune_text(head + "note 0 192 C4 0.3\nnote 0 192 E4 0.2\nnote 0 192 G4 0.25\n"
+                                             "note 96 300 C5 0.2\n"));
+    const Tune other = parsed(tune_text(head + "note 96 300 C5 0.2\nnote 0 192 G4 0.25\nnote 0 192 C4 0.3\n"
+                                               "note 0 192 E4 0.2\n"));
+    CHECK(render_tune(one) == render_tune(other));
+}
+
+// Nothing turns a chord down: three squares of height 0.8 at one pitch
+// stand 2.4 tall.
+void test_a_chord_can_be_taller_than_full_scale() {
+    Tune tune = one_bar_of(Wave::Square);
+    for (int k = 0; k < 3; ++k) tune.notes.push_back({0, 96, 69, 0.8});
+    const std::vector<float> samples = render_tune(tune);
+    CHECK(std::fabs(peak_between(samples, 0, samples.size()) - 2.4) <= 1e-6);
+}
+
+// A note written to last beyond the loop sounds exactly like one written to
+// end with it: held to the end of the loop, then released.
+void test_a_note_past_the_loop_end_is_cut_off_there(Wave wave, double tempo) {
+    Tune past = one_bar_of(wave, tempo);
+    past.amp_attack = 0.02;
+    past.amp_release = 0.05;  // 2400 samples
+    past.notes.push_back({0, 96, 60, 0.5});
+    past.notes.push_back({200, 185, 64, 0.3});         // one tick too long
+    past.notes.push_back({288, 5000, 69, 0.4});        // far too long
+    past.notes.push_back({383, 1000000000, 72, 0.2});  // starts on the last tick
+
+    Tune exact = past;
+    exact.notes[1].length = 184;
+    exact.notes[2].length = 96;
+    exact.notes[3].length = 1;
+
+    const std::vector<float> samples = render_tune(past);
+    CHECK(samples == render_tune(exact));
+    // The sound is the loop and the release of the notes that end with it.
+    const std::size_t loop = loop_samples(past);
+    CHECK(samples.size() == loop + 2400);
+    for (std::size_t k = 1; k < 4; ++k) {
+        CHECK(sounding(past, past.notes[k]).release == loop);
+        CHECK(sounding(past, past.notes[k]).end == loop + 2400);
+    }
+    CHECK(sounding(past, past.notes[0]).release < loop);
+}
+
+// The same on a square, whose flat parts show the level directly. One bar
+// at 120 beats per minute is 96000 samples, and the release is 480.
+void test_a_cut_note_holds_to_the_end_of_the_loop_and_then_releases() {
+    Tune tune = one_bar_of(Wave::Square);
+    tune.amp_release = 0.01;
+    tune.notes.push_back({288, 500, 69, 0.8});  // from sample 72000, written to 197000
+
+    const std::vector<float> samples = render_tune(tune);
+    CHECK(samples.size() == 96480);
+    if (samples.size() != 96480) return;
+    const auto height = [&samples](std::size_t n) { return std::fabs(static_cast<double>(samples[n])); };
+    CHECK(std::fabs(height(95900) - 0.8) <= 1e-6);  // full height up to the end of the loop
+    CHECK(std::fabs(peak_between(samples, 95760, 96000) - 0.8) <= 1e-6);
+    CHECK(std::fabs(height(96000 + 120) - 0.6) <= 1e-6);  // a quarter of the way down
+    CHECK(std::fabs(height(96000 + 240) - 0.4) <= 1e-6);
+    CHECK(std::fabs(height(96000 + 360) - 0.2) <= 1e-6);
+    CHECK(std::fabs(height(96000 + 479) - 0.8 / 480.0) <= 1e-6);
+    CHECK(largest_step(samples, 95000, 96480) <= 1.5 * 0.8 + 1e-6);  // an edge of the square, no more
+}
+
+void test_tempo_sets_where_the_ticks_fall() {
+    // At 60 beats per minute everything takes twice as long as at 120.
+    Tune slow = one_bar_of(Wave::Sine, 60.0);
+    slow.notes.push_back({96, 96, 69, 0.5});
+    const std::vector<float> samples = render_tune(slow);
+    CHECK(samples.size() == 192000);
+    if (samples.size() != 192000) return;
+    CHECK(silent_between(samples, 0, 48001));
+    CHECK(samples[48001] != 0.0f);
+    CHECK(samples[96047] != 0.0f);
+    CHECK(silent_between(samples, 96048, 192000));
+    CHECK(std::fabs(pitch_between(samples, 48480, 95520).hz - 440.0) <= 0.01);
+
+    // At 133 a tick is 225.56 samples, and each tick goes to its nearest
+    // sample: tick 1 to 226, tick 3 to 677, tick 6 to 1353. Each note is
+    // followed by 48 samples of release.
+    Tune odd = one_bar_of(Wave::Sine, 133.0);
+    odd.amp_attack = 0.001;
+    odd.notes.push_back({1, 2, 69, 0.5});
+    odd.notes.push_back({3, 3, 69, 0.5});
+    const Sounding first = sounding(odd, odd.notes[0]);
+    const Sounding second = sounding(odd, odd.notes[1]);
+    CHECK(first.begin == 226 && first.release == 677 && first.end == 725);
+    CHECK(second.begin == 677 && second.release == 1353 && second.end == 1401);
+
+    const std::vector<float> uneven = render_tune(odd);
+    CHECK(uneven.size() == 86617);
+    if (uneven.size() != 86617) return;
+    CHECK(silent_between(uneven, 0, 227));
+    CHECK(uneven[227] != 0.0f);
+    CHECK(uneven[1400] != 0.0f);
+    CHECK(silent_between(uneven, 1401, uneven.size()));
+    // The second note alone is silent until its first sample, 677.
+    odd.notes.erase(odd.notes.begin());
+    const std::vector<float> alone = render_tune(odd);
+    CHECK(silent_between(alone, 0, 678));
+    CHECK(alone[678] != 0.0f);
+}
+
+void test_same_tune_same_samples() {
+    Tune tune = one_bar_of(Wave::Triangle, 97.0);
+    tune.amp_release = 0.15;
+    for (int k = 0; k < 8; ++k) tune.notes.push_back({48 * k, 40, 50 + 3 * k, 0.1 * (k + 1)});
+    CHECK(render_tune(tune) == render_tune(tune));
+}
+
+void test_extremes_give_valid_numbers() {
+    for (Wave wave : {Wave::Sine, Wave::Square, Wave::Saw, Wave::Triangle}) {
+        for (double attack : {0.001, 5.0}) {
+            for (double release : {0.001, 5.0}) {
+                // The shortest notes there can be, 75 samples each, at the
+                // lowest and highest pitches, then one long note.
+                Tune tune = one_bar_of(wave, 400.0);
+                tune.amp_attack = attack;
+                tune.amp_release = release;
+                tune.notes.push_back({0, 1, 12, 1.0});
+                tune.notes.push_back({1, 1, 131, 1.0});
+                tune.notes.push_back({2, 1, 69, 0.0});
+                tune.notes.push_back({3, 381, 131, 1.0});
+
+                const std::vector<float> samples = render_tune(tune);
+                CHECK(samples.size() == 28800 + static_cast<std::size_t>(std::lround(release * 48000.0)));
+                // Three notes of height 1 can sound together, and no more.
+                bool in_range = true;
+                for (float sample : samples) in_range = in_range && sample >= -3.0f && sample <= 3.0f;
+                CHECK(in_range);  // false for an invalid number too
+                CHECK(std::fabs(samples.back()) <= 1.0 / (release * 48000.0) + 1e-6);
+            }
+        }
+    }
+}
+
+}  // namespace
+
+int main() {
+    test_reads_tempo_bars_knobs_and_notes();
+    test_each_wave_name();
+    test_missing_knobs_take_their_defaults();
+    test_layout_is_free();
+    test_notes_come_out_in_playing_order();
+    test_limits_of_the_values();
+    test_first_line_must_be_the_format();
+    test_bad_lines_are_refused_with_their_line_number();
+    test_knobs_not_built_yet_are_refused_by_name();
+    test_what_is_missing_is_refused();
+    test_a_note_may_run_past_the_end_of_the_loop();
+    test_a_note_must_start_inside_the_loop();
+    test_notes_may_sound_together();
+
+    test_only_16_notes_may_sound_at_once();
+    test_a_note_keeps_its_voice_until_its_release_is_over();
+    test_length_is_the_loop();
+    test_the_last_release_rings_out_past_the_loop();
+    // The level of the pitch against the height of the wave: 1 for a sine,
+    // 4/pi for a square, 2/pi for a saw and 8/pi^2 for a triangle.
+    test_each_note_sounds_at_its_pitch_in_its_place(Wave::Sine, 1.0);
+    test_each_note_sounds_at_its_pitch_in_its_place(Wave::Square, 4.0 / kPi);
+    test_each_note_sounds_at_its_pitch_in_its_place(Wave::Saw, 2.0 / kPi);
+    test_each_note_sounds_at_its_pitch_in_its_place(Wave::Triangle, 8.0 / (kPi * kPi));
+    test_gaps_are_silent();
+    test_velocity_is_the_height_of_the_note();
+    for (Wave wave : {Wave::Sine, Wave::Square, Wave::Saw, Wave::Triangle}) {
+        test_a_note_is_its_wave_with_attack_hold_and_release(wave);
+    }
+    test_release_is_a_straight_fall_after_the_notes_length();
+    test_no_click_where_notes_meet_or_end();
+    test_every_note_gets_the_attack();
+    test_a_chord_holds_all_its_notes();
+    for (Wave wave : {Wave::Sine, Wave::Square, Wave::Saw, Wave::Triangle}) {
+        test_notes_together_are_each_alone_added_up(wave, 120.0);
+        test_notes_together_are_each_alone_added_up(wave, 133.0);
+    }
+    test_the_order_in_the_file_does_not_change_the_sound();
+    test_a_chord_can_be_taller_than_full_scale();
+    for (Wave wave : {Wave::Sine, Wave::Square, Wave::Saw, Wave::Triangle}) {
+        test_a_note_past_the_loop_end_is_cut_off_there(wave, 120.0);
+        test_a_note_past_the_loop_end_is_cut_off_there(wave, 133.0);
+    }
+    test_a_cut_note_holds_to_the_end_of_the_loop_and_then_releases();
+    test_tempo_sets_where_the_ticks_fall();
+    test_same_tune_same_samples();
+    test_extremes_give_valid_numbers();
+    return check_result();
+}

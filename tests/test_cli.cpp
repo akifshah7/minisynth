@@ -819,6 +819,12 @@ void test_info_of_unreadable_files(const std::string& path, const std::string& d
     CHECK(r.out.empty());
     CHECK(r.err.find("could not read") != std::string::npos);
 
+    // A folder in place of a file.
+    r = run({"info", dir});
+    CHECK(r.code == 1);
+    CHECK(r.out.empty());
+    CHECK(r.err == "minisynth: could not read " + dir + ": the file could not be read\n");
+
     {
         std::ofstream file(path, std::ios::binary | std::ios::trunc);
         file << "not a wav file at all\n";
@@ -831,6 +837,317 @@ void test_info_of_unreadable_files(const std::string& path, const std::string& d
 
     CHECK(run({"info"}).code == 2);
     CHECK(run({"info", path, "extra"}).code == 2);
+}
+
+void write_text(const std::string& path, const std::string& text) {
+    std::ofstream file(path, std::ios::binary | std::ios::trunc);
+    file << text;
+}
+
+// The scaled samples of a file from one sample position up to another.
+std::vector<float> stretch_of(const std::vector<int>& samples, std::size_t from, std::size_t to) {
+    std::vector<float> stretch;
+    for (std::size_t n = from; n < to; ++n) stretch.push_back(static_cast<float>(samples[n]) / 32767.0f);
+    return stretch;
+}
+
+void test_render_the_example_tune(const std::string& path) {
+    const Run r = run({"render", std::string(TUNES_DIR) + "/scale.txt", path});
+    CHECK(r.code == 0);
+    CHECK(r.err.empty());  // nothing over full scale, so no warning
+    CHECK(r.out == "wrote " + path +
+                       ": 8 notes, 2 bars at 120 beats per minute, 4.1 s with 0.1 s of release after "
+                       "the loop, 196800 samples at 48000 per second, 16-bit mono\n");
+
+    // A C major scale of saws at 0.5, a beat of 24000 samples each, with
+    // 4800 samples of release. Every note is measured from the end of the
+    // release of the one before to the end of its own length.
+    const std::vector<int> samples = check_header(path, 196800, 48000);
+    if (samples.size() != 196800) return;
+    const double scale[] = {261.626, 293.665, 329.628, 349.228, 391.995, 440.0, 493.883, 523.251};
+    for (std::size_t k = 0; k < 8; ++k) {
+        const std::vector<float> note = stretch_of(samples, 24000 * k + 5280, 24000 * (k + 1));
+        const Pitch pitch = strongest_frequency(note.data(), note.size(), 48000);
+        CHECK(pitch.found);
+        CHECK(std::fabs(pitch.hz - scale[k]) <= 0.05);
+        CHECK(std::fabs(pitch.level - 0.5 * 2.0 / 3.14159265358979323846) <= 0.005);
+    }
+    // It starts at zero, has faded to next to nothing by its last sample,
+    // and two notes together stay under full scale.
+    CHECK(samples.front() == 0);
+    CHECK(std::abs(samples.back()) <= 5);
+    CHECK(*std::max_element(samples.begin(), samples.end()) < 32767);
+    CHECK(*std::min_element(samples.begin(), samples.end()) > -32767);
+
+    Run info = run({"info", path});
+    CHECK(info.code == 0);
+    CHECK(has(info, "length   4.1 s, 196800 samples\n"));
+}
+
+// How far the release in a tune file is from a test tone of the same note
+// that goes on sounding, turned down along a straight line: the largest
+// difference in sample values. `tone_at` is where in the tone the release
+// begins, `tune_at` where in the tune, and it lasts `release` samples.
+double release_error(const std::vector<int>& tune, std::size_t tune_at, const std::vector<int>& tone,
+                     std::size_t tone_at, std::size_t release) {
+    double furthest = 0.0;
+    for (std::size_t j = 0; j < release; ++j) {
+        const double level = 1.0 - static_cast<double>(j) / static_cast<double>(release);
+        furthest = std::max(furthest, std::fabs(tune[tune_at + j] - tone[tone_at + j] * level));
+    }
+    return furthest;
+}
+
+bool silent(const std::vector<int>& samples, std::size_t from, std::size_t to) {
+    return std::all_of(samples.begin() + static_cast<std::ptrdiff_t>(from),
+                       samples.begin() + static_cast<std::ptrdiff_t>(to),
+                       [](int sample) { return sample == 0; });
+}
+
+// A tune with one note is that note's test tone with the same attack for
+// the length of the note, sample for sample. Then, where the test tone goes
+// on, the note falls away along a straight line over amp_release, and the
+// rest of the loop is silent.
+void test_render_of_one_note_is_the_test_tone_then_its_release(const std::string& path,
+                                                               const std::string& other_path,
+                                                               const std::string& tune_path) {
+    for (const char* wave : {"sine", "square", "saw", "triangle"}) {
+        // At 120 beats per minute 192 ticks are one second, and the release
+        // is 4800 samples.
+        write_text(tune_path, std::string("minisynth 1\ntempo 120\nbars 1\ninstrument\n  osc1_wave ") +
+                                  wave + "\n  amp_attack 0.05\n  amp_release 0.1\n  note 0 192 C#3 0.7\nend\n");
+        const Run r = run({"render", tune_path, path});
+        CHECK(r.code == 0);
+        CHECK(r.err.empty());
+        CHECK(r.out == "wrote " + path + ": 1 note, 1 bar at 120 beats per minute, 2 s, 96000 samples at "
+                                         "48000 per second, 16-bit mono\n");
+        CHECK(run({wave, other_path, "C#3", "2", "0.7", "--attack", "0.05"}).code == 0);
+
+        const std::vector<int> tune = check_header(path, 96000, 48000);
+        const std::vector<int> tone = check_header(other_path, 96000, 48000);
+        if (tune.size() != 96000 || tone.size() != 96000) continue;
+        CHECK(std::equal(tone.begin(), tone.begin() + 48000, tune.begin()));
+        // Each file is rounded to whole sample values on its own.
+        CHECK(release_error(tune, 48000, tone, 48000, 4800) <= 1.0);
+        CHECK(!silent(tune, 49000, 51000));
+        CHECK(silent(tune, 52800, 96000));
+    }
+
+    // The same note later in the loop is the same samples, later.
+    write_text(tune_path, "minisynth 1\ntempo 120\nbars 1\ninstrument\n  osc1_wave sine\n"
+                          "  amp_attack 0.05\n  amp_release 0.1\n  note 100 192 C#3 0.7\nend\n");
+    CHECK(run({"render", tune_path, path}).code == 0);
+    const std::vector<int> tune = samples_in(read_file(path));
+    CHECK(run({"sine", other_path, "C#3", "2", "0.7", "--attack", "0.05"}).code == 0);
+    const std::vector<int> sine = samples_in(read_file(other_path));
+    CHECK(tune.size() == 96000 && sine.size() == 96000);
+    if (tune.size() == 96000 && sine.size() == 96000) {
+        CHECK(silent(tune, 0, 25000));
+        CHECK(std::equal(sine.begin(), sine.begin() + 48000, tune.begin() + 25000));
+        CHECK(release_error(tune, 73000, sine, 48000, 4800) <= 1.0);
+        CHECK(silent(tune, 77800, 96000));
+    }
+    std::filesystem::remove(tune_path);
+}
+
+void test_render_the_example_chords(const std::string& path) {
+    const Run r = run({"render", std::string(TUNES_DIR) + "/chords.txt", path});
+    CHECK(r.code == 0);
+    CHECK(r.err.empty());  // nothing over full scale, so no warning
+    CHECK(r.out == "wrote " + path +
+                       ": 16 notes, 2 bars at 100 beats per minute, 5.1 s with 0.3 s of release after "
+                       "the loop, 244800 samples at 48000 per second, 16-bit mono\n");
+
+    // At 100 beats per minute a tick is 300 samples, so the first chord,
+    // C3 C4 E4 G4, fills the first 57600. A triangle's pitch is at 8/pi^2 of
+    // its height. G4 is left out: it sits on the third overtone of C3.
+    const std::vector<int> samples = check_header(path, 244800, 48000);
+    if (samples.size() != 244800) return;
+    const std::vector<float> chord = stretch_of(samples, 1200, 57600);
+    const double of_height = 8.0 / (3.14159265358979323846 * 3.14159265358979323846);
+    CHECK(std::fabs(level_at(chord.data(), chord.size(), 48000, 130.813) - 0.18 * of_height) <= 0.003);
+    CHECK(std::fabs(level_at(chord.data(), chord.size(), 48000, 261.626) - 0.1 * of_height) <= 0.003);
+    CHECK(std::fabs(level_at(chord.data(), chord.size(), 48000, 329.628) - 0.1 * of_height) <= 0.003);
+    CHECK(level_at(chord.data(), chord.size(), 48000, 293.665) <= 0.001);  // no D4 in it
+
+    // The notes add up to more than any one of them and stay under full
+    // scale, also where one chord fades out under the next.
+    const int highest = *std::max_element(samples.begin(), samples.end());
+    CHECK(highest > 0.25 * 32767.0);
+    CHECK(highest <= 0.96 * 32767.0);
+}
+
+// A chord in a file is the test tones of its notes added up, and its
+// release is theirs turned down along a straight line. Each file is rounded
+// to whole sample values on its own, so they agree to within 2.5.
+void test_render_of_a_chord_is_its_test_tones_added(const std::string& path,
+                                                    const std::string& other_path,
+                                                    const std::string& tune_path) {
+    write_text(tune_path, "minisynth 1\ntempo 120\nbars 1\ninstrument\n  osc1_wave saw\n"
+                          "  amp_attack 0.05\n  amp_release 0.1\n  note 0 192 G4 0.25\n  note 0 192 C4 0.3\n"
+                          "  note 0 192 E4 0.2\n  note 96 96 C5 0.2\nend\n");
+    const Run r = run({"render", tune_path, path});
+    CHECK(r.code == 0);
+    CHECK(r.err.empty());
+    const std::vector<int> tune = check_header(path, 96000, 48000);
+    if (tune.size() != 96000) return;
+
+    // All four notes end at sample 48000 and fade out over the next 4800.
+    struct Sounded {
+        const char* pitch;
+        const char* loudness;
+        std::size_t begin;
+    };
+    std::vector<double> added(96000, 0.0);
+    for (const Sounded& note : {Sounded{"C4", "0.3", 0}, Sounded{"E4", "0.2", 0}, Sounded{"G4", "0.25", 0},
+                                Sounded{"C5", "0.2", 24000}}) {
+        CHECK(run({"saw", other_path, note.pitch, "2", note.loudness, "--attack", "0.05"}).code == 0);
+        const std::vector<int> tone = samples_in(read_file(other_path));
+        CHECK(tone.size() == 96000);
+        if (tone.size() != 96000) return;
+        for (std::size_t n = note.begin; n < 52800; ++n) {
+            const double level = n < 48000 ? 1.0 : 1.0 - static_cast<double>(n - 48000) / 4800.0;
+            added[n] += tone[n - note.begin] * level;
+        }
+    }
+    double furthest = 0.0;
+    for (std::size_t n = 0; n < 96000; ++n) furthest = std::max(furthest, std::fabs(tune[n] - added[n]));
+    CHECK(furthest <= 2.5);
+    CHECK(*std::max_element(tune.begin(), tune.end()) > 0.5 * 32767.0);  // a chord, not one note
+    CHECK(!silent(tune, 50000, 52000));
+    CHECK(silent(tune, 52800, 96000));
+    std::filesystem::remove(tune_path);
+}
+
+void test_render_warns_when_a_chord_is_clipped(const std::string& path, const std::string& tune_path) {
+    // Three squares of height 0.8 at one pitch stand 2.4 tall.
+    write_text(tune_path, "minisynth 1\ntempo 120\nbars 1\ninstrument\n  osc1_wave square\n"
+                          "  note 0 96 A4 0.8\n  note 0 96 A4 0.8\n  note 0 96 A4 0.8\nend\n");
+    Run r = run({"render", tune_path, path});
+    CHECK(r.code == 0);
+    CHECK(r.out.find("wrote " + path + ": 3 notes, ") == 0);
+    CHECK(r.err.find("minisynth: warning: the notes add up to 2.4 of full scale at their loudest, and ") == 0);
+    CHECK(r.err.find(" samples were clipped") != std::string::npos);
+    const std::vector<int> clipped = check_header(path, 96000, 48000);
+    if (clipped.size() != 96000) return;
+    CHECK(*std::max_element(clipped.begin(), clipped.end()) == 32767);
+    CHECK(*std::min_element(clipped.begin(), clipped.end()) == -32767);
+
+    // Two that reach full scale exactly are not clipped.
+    write_text(tune_path, "minisynth 1\ntempo 120\nbars 1\ninstrument\n  osc1_wave square\n"
+                          "  note 0 96 A4 0.5\n  note 0 96 A4 0.5\nend\n");
+    r = run({"render", tune_path, path});
+    CHECK(r.code == 0);
+    CHECK(r.err.empty());
+    const std::vector<int> full = samples_in(read_file(path));
+    CHECK(!full.empty() && *std::max_element(full.begin(), full.end()) == 32767);
+
+    // A note that begins under the release of another can clip too: the
+    // first is still near 0.8 when the second reaches 0.8.
+    write_text(tune_path, "minisynth 1\ntempo 120\nbars 1\ninstrument\n  osc1_wave square\n"
+                          "  amp_release 0.5\n  note 0 96 A4 0.8\n  note 96 96 A4 0.8\nend\n");
+    r = run({"render", tune_path, path});
+    CHECK(r.code == 0);
+    CHECK(r.err.find("minisynth: warning: the notes add up to 1.59") == 0);
+    std::filesystem::remove(tune_path);
+}
+
+// A note written to last beyond the loop is cut off at its end: it sounds
+// to the end of the loop like its test tone and is released there, and the
+// file is the same as for a note written to end with the loop.
+void test_render_cuts_a_note_off_at_the_end_of_the_loop(const std::string& path,
+                                                        const std::string& other_path,
+                                                        const std::string& tune_path) {
+    for (const char* wave : {"sine", "square", "saw", "triangle"}) {
+        // One bar at 120 beats per minute is 96000 samples. The note starts
+        // at sample 72000, so half a second of it fits, and its release of
+        // 480 samples follows the loop.
+        const std::string head = std::string("minisynth 1\ntempo 120\nbars 1\ninstrument\n  osc1_wave ") +
+                                 wave + "\n  amp_attack 0.05\n  amp_release 0.01\n  note 0 96 C4 0.3\n";
+        write_text(tune_path, head + "  note 288 400 A4 0.5\nend\n");
+        const Run r = run({"render", tune_path, path});
+        CHECK(r.code == 0);
+        CHECK(r.err.empty());
+        CHECK(r.out == "wrote " + path +
+                           ": 2 notes, 1 cut off at the end of the loop, 1 bar at 120 beats per minute, "
+                           "2.01 s with 0.01 s of release after the loop, 96480 samples at 48000 per "
+                           "second, 16-bit mono\n");
+        CHECK(run({wave, other_path, "A4", "2", "0.5", "--attack", "0.05"}).code == 0);
+
+        const std::vector<int> tune = check_header(path, 96480, 48000);
+        const std::vector<int> tone = check_header(other_path, 96000, 48000);
+        if (tune.size() != 96480 || tone.size() != 96000) continue;
+        CHECK(std::equal(tone.begin(), tone.begin() + 24000, tune.begin() + 72000));
+        CHECK(release_error(tune, 96000, tone, 24000, 480) <= 1.0);
+
+        write_text(tune_path, head + "  note 288 96 A4 0.5\nend\n");
+        const Run exact = run({"render", tune_path, other_path});
+        CHECK(exact.code == 0);
+        CHECK(exact.out.find("cut off") == std::string::npos);
+        CHECK(read_file(path) == read_file(other_path));
+    }
+    std::filesystem::remove(tune_path);
+}
+
+void test_render_refuses_a_bad_tune_and_writes_nothing(const std::string& path,
+                                                       const std::string& tune_path,
+                                                       const std::string& dir) {
+    struct Bad {
+        const char* text;
+        const char* reason;
+    };
+    for (const Bad& bad : {
+             Bad{"minisynth 1\ntempo 120\nbars 2\ninstrument\n  note 0 96 H4 0.8\nend\n",
+                 ": line 5: the pitch of a note must be a name from C0 to B9"},
+             Bad{"minisynth 1\ntempo 120\nbars 2\ninstrument\n  cutoff 800\nend\n",
+                 ": line 5: the knob \"cutoff\" is not built yet"},
+             Bad{"minisynth 1\ntempo 120\nbars 2\ninstrument\n  note 768 96 C4 0.8\nend\n",
+                 ": line 5: the note starts at or after the end of the loop"},
+             Bad{"minisynth 1\nbars 2\ninstrument\nend\n", ": there is no \"tempo\" line"},
+             Bad{"RIFF....WAVE", ": line 1: a tune file begins with the line \"minisynth 1\""},
+             Bad{"", ": the file is empty"},
+         }) {
+        write_text(tune_path, bad.text);
+        const Run r = run({"render", tune_path, path});
+        CHECK(r.code == 1);
+        CHECK(r.out.empty());
+        CHECK(r.err.find("minisynth: could not read " + tune_path + bad.reason) == 0);
+        CHECK(!std::filesystem::exists(path));
+    }
+
+    // A tune that is read but needs more voices than there are.
+    std::string crowd = "minisynth 1\ntempo 120\nbars 1\ninstrument\n";
+    for (int k = 0; k < 17; ++k) crowd += "  note 0 96 C" + std::to_string(k % 10) + " 0.05\n";
+    write_text(tune_path, crowd + "end\n");
+    const Run crowded = run({"render", tune_path, path});
+    CHECK(crowded.code == 1);
+    CHECK(crowded.out.empty());
+    CHECK(crowded.err.find("minisynth: cannot play " + tune_path +
+                           ": line 21: this is the 17th note sounding at once") == 0);
+    CHECK(!std::filesystem::exists(path));
+    std::filesystem::remove(tune_path);
+
+    // A tune file that is not there, and a folder in place of one.
+    for (const std::string& missing : {tune_path, dir}) {
+        const Run r = run({"render", missing, path});
+        CHECK(r.code == 1);
+        CHECK(r.out.empty());
+        CHECK(r.err.find("could not read " + missing + ": the file could not be ") != std::string::npos);
+        CHECK(!std::filesystem::exists(path));
+    }
+
+    const std::string good = std::string(TUNES_DIR) + "/scale.txt";
+    Run r = run({"render", good, dir + "/no-such-folder/out.wav"});
+    CHECK(r.code == 1);
+    CHECK(r.err.find("could not write") != std::string::npos);
+
+    // Exactly a tune file and a WAV file, and no options.
+    CHECK(run({"render"}).code == 2);
+    CHECK(run({"render", good}).code == 2);
+    CHECK(run({"render", good, path, "extra"}).code == 2);
+    CHECK(run({"render", good, path, "--attack", "0.05"}).code == 2);
+    CHECK(run({"render", good}).err.find("minisynth render <tune.txt> <file.wav>") != std::string::npos);
+    CHECK(!std::filesystem::exists(path));
 }
 
 void test_wrong_arguments(const std::string& path) {
@@ -854,6 +1171,7 @@ int main() {
     std::filesystem::create_directories(dir);
     const std::string path = dir + "/test_cli.wav";
     const std::string other_path = dir + "/test_cli_other.wav";
+    const std::string tune_path = dir + "/test_cli_tune.txt";
 
     test_no_arguments();
     test_defaults_are_440_hz_for_1_second(path, other_path);
@@ -883,6 +1201,14 @@ int main() {
     test_info_of_a_tone(path);
     test_info_says_when_pitch_is_unsure(path);
     test_info_of_unreadable_files(path, dir);
+    test_render_the_example_tune(path);
+    test_render_of_one_note_is_the_test_tone_then_its_release(path, other_path, tune_path);
+    test_render_the_example_chords(path);
+    test_render_of_a_chord_is_its_test_tones_added(path, other_path, tune_path);
+    test_render_warns_when_a_chord_is_clipped(path, tune_path);
+    test_render_cuts_a_note_off_at_the_end_of_the_loop(path, other_path, tune_path);
+    std::filesystem::remove(path);
+    test_render_refuses_a_bad_tune_and_writes_nothing(path, tune_path, dir);
     test_wrong_arguments(path);
     test_unwritable_path(dir);
 

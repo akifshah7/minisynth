@@ -11,7 +11,7 @@ Almost nothing here is built yet; [FEATURES.md](FEATURES.md) tracks what is. The
 - **Piano roll**: add, move, resize and delete notes with the mouse, snap to grid, scroll, a playhead, play/stop and loop.
 - **One subtractive instrument**: two oscillators, one low-pass filter, two envelopes, 17 knobs, 16 voices.
 - **One fixed-length loop**, a whole number of bars in 4/4. The length can be changed. There is no arrangement view.
-- **Render to WAV** with the same engine as live playback, also from the command line with no window.
+- **Render to WAV** with the same engine as live playback, also from the command line with no window. A render plays the loop once and lets the last release ring out, so the file can be longer than the loop.
 - **Save and load** a plain text tune file.
 - **Undo**, by keeping copies of the song.
 
@@ -141,7 +141,7 @@ end
 
 - An unknown word or a bad value is an error that names the line. Nothing is silently skipped.
 - A missing knob takes its default. The program always writes all 17.
-- A note must end at or before the end of the loop; the reader rejects one that does not. Its release tail still rings past the loop point during playback.
+- A note must start before the end of the loop; the reader rejects one that does not. A note written to last beyond the end of the loop is cut off there: it sounds as if it had been written to end with the loop. Release tails still ring past the loop point during playback.
 - A line whose first non-space character is `#` is a comment. Comments are whole-line only, because `#` also appears in note names. The program does not keep comments when it saves.
 - Notes are written sorted by start, then pitch.
 - Loading a file and saving it again gives the same bytes.
@@ -190,6 +190,6 @@ Whether it sounds good. The numbers cover pitch, loudness, brightness and the ab
 - The window layout: where the knobs sit relative to the roll, and how much text there is.
 - The rule for which voice a new note takes when all 16 are busy.
 - Default values for the knobs, and the range of `env_amount`.
-- Whether a render ends at the loop end or lets the last release tail ring out. (The WAV sample format is 16-bit mono for now.)
+- The WAV sample format. It is 16-bit mono for now.
 - The command-line options for rendering a tune.
 - How many undo steps are kept.

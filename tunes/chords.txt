@@ -1,0 +1,36 @@
+minisynth 1
+tempo 100
+bars 2
+
+# Four chords, two beats each, over a bass line. Each chord fades out over
+# 0.3 seconds while the next begins. The four notes of a chord have
+# velocities that add up to 0.48, so two chords together stay under full
+# scale.
+instrument
+  osc1_wave triangle
+  amp_attack 0.02
+  amp_release 0.3
+
+  # note  start  length  pitch  velocity
+  note 0   192 C3 0.18
+  note 0   192 C4 0.1
+  note 0   192 E4 0.1
+  note 0   192 G4 0.1
+
+  note 192 192 F2 0.18
+  note 192 192 C4 0.1
+  note 192 192 F4 0.1
+  note 192 192 A4 0.1
+
+  note 384 192 G2 0.18
+  note 384 192 B3 0.1
+  note 384 192 D4 0.1
+  note 384 192 G4 0.1
+
+  # The last chord is spread out: each note starts a quarter of a beat after
+  # the one before and they all end together.
+  note 576 192 C3 0.18
+  note 600 168 C4 0.1
+  note 624 144 E4 0.1
+  note 648 120 G4 0.1
+end

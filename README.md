@@ -1,6 +1,6 @@
 # minisynth
 
-A small software synthesizer with a piano roll, in C++. So far it can only write a sine, square, saw or triangle test tone to a WAV file and summarise a WAV file; [FEATURES.md](FEATURES.md) tracks what is built.
+A small software synthesizer with a piano roll, in C++. So far it can only write a sine, square, saw or triangle test tone to a WAV file, play a tune file of notes and chords into a WAV file, and summarise a WAV file; [FEATURES.md](FEATURES.md) tracks what is built.
 
     cmake -S . -B build -G Ninja
     cmake --build build
@@ -14,5 +14,7 @@ A small software synthesizer with a piano roll, in C++. So far it can only write
     ./build/minisynth square scratch/square.wav 261.63 2.5   # a square wave instead; same values as sine
     ./build/minisynth saw scratch/saw.wav 261.63 2.5         # or a saw
     ./build/minisynth triangle scratch/tri.wav 261.63 2.5    # or a triangle
+    ./build/minisynth render tunes/scale.txt scratch/scale.wav   # play a tune file: notes with an attack and a release
+    ./build/minisynth render tunes/chords.txt scratch/chords.wav # notes that sound together are added up
     ./build/minisynth info scratch/cd.wav         # length, peak and pitch of a WAV file
     ctest --test-dir build
