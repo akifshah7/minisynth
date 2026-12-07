@@ -1,11 +1,15 @@
 #include "render.h"
 
+#include "delay.h"
 #include "envelope.h"
+#include "filter.h"
 #include "note.h"
 #include "oscillator.h"
+#include "reverb.h"
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 
 namespace {
 
@@ -69,21 +73,57 @@ bool can_play(const Tune& tune, std::string& error) {
 }
 
 std::vector<float> render_tune(const Tune& tune) {
+    // Every echo that is played comes whole: the last one of the last note
+    // ends with the samples.
+    const std::size_t echoes =
+        tune.delay ? echoes_played(tune.delay->feedback) *
+                         delay_samples(tune.delay->seconds, kEngineSampleRate)
+                   : 0;
+    // The reverb rings on after the last echo.
+    const std::size_t tail = tune.reverb ? reverb_tail_samples(*tune.reverb, kEngineSampleRate) : 0;
     std::size_t length = loop_samples(tune);
-    for (const TuneNote& note : tune.notes) length = std::max(length, sounding(tune, note).end);
+    for (const TuneNote& note : tune.notes) {
+        length = std::max(length, sounding(tune, note).end + echoes + tail);
+    }
 
     std::vector<float> samples(length, 0.0f);
     for (const TuneNote& note : tune.notes) {
         const Sounding at = sounding(tune, note);
         Oscillator oscillator(tune.osc1_wave, note_hz(note.pitch), kEngineSampleRate);
         Envelope envelope(tune.amp_attack, tune.amp_release, kEngineSampleRate);
+        // Each note has filters of its own, between its wave and its
+        // envelope, so the note is silent once its release is over. The
+        // high-pass comes first.
+        std::optional<HighPass> highpass;
+        std::optional<LowPass> lowpass;
+        if (tune.highpass) highpass.emplace(*tune.highpass, kEngineSampleRate);
+        if (tune.cutoff) lowpass.emplace(*tune.cutoff, tune.resonance, kEngineSampleRate);
         for (std::size_t n = at.begin; n < at.end; ++n) {
             if (n == at.release) envelope.release();
-            // The wave at its height is rounded to a float before the
-            // envelope, as in the test tones, so the two agree exactly.
+            if (highpass || lowpass) {
+                double wave = note.velocity * oscillator.next();
+                if (highpass) wave = highpass->next(wave);
+                if (lowpass) wave = lowpass->next(wave);
+                samples[n] += static_cast<float>(wave * envelope.next());
+                continue;
+            }
+            // Unfiltered, the wave at its height is rounded to a float
+            // before the envelope, as in the test tones, so the two agree
+            // exactly.
             const auto wave = static_cast<float>(note.velocity * oscillator.next());
             samples[n] += static_cast<float>(wave * envelope.next());
         }
+    }
+
+    // The delay takes the notes added up.
+    if (echoes > 0) {
+        Delay delay(tune.delay->seconds, tune.delay->feedback, kEngineSampleRate);
+        for (float& sample : samples) sample = delay.next(sample);
+    }
+    // The reverb takes what comes out of the delay, so echoes ring too.
+    if (tune.reverb) {
+        Reverb reverb(*tune.reverb, kEngineSampleRate);
+        for (float& sample : samples) sample = reverb.next(sample);
     }
     return samples;
 }

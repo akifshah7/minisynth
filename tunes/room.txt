@@ -1,0 +1,20 @@
+minisynth 1
+tempo 120
+bars 2
+
+# One short note in a room. The reverb line is outside the instrument, like
+# the delay line: it rings after everything the tune plays. Its value is
+# how long it rings: the seconds the tail takes to fall by 60 dB, to a
+# thousandth, once a sound has stopped. The note is over in 0.175 seconds
+# and its tail is down to a thousandth 2 seconds after that. The file goes
+# on for 4 seconds after the note, by when nothing is left.
+reverb 2
+
+instrument
+  osc1_wave saw
+  amp_attack 0.005
+  amp_release 0.05
+
+  # note  start  length  pitch  velocity
+  note 0 24 A4 0.5
+end

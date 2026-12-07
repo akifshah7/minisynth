@@ -111,6 +111,41 @@ void test_nothing_to_find() {
     CHECK(!strongest_frequency(nullptr, 0, 48000).found);
 }
 
+// A tone that falls by 60 dB a second, switched on at sample 4800: what is
+// still to come falls at the same rate, so it is 60 dB down after a second,
+// 20 dB after a third, from wherever it is measured.
+void test_seconds_to_fall() {
+    std::vector<float> samples(4 * 48000, 0.0f);
+    for (std::size_t n = 4800; n < samples.size(); ++n) {
+        const double seconds = static_cast<double>(n - 4800) / 48000.0;
+        samples[n] = static_cast<float>(0.5 * std::pow(10.0, -3.0 * seconds) * std::sin(kTwoPi * 440.0 * seconds));
+    }
+    CHECK(near(seconds_to_fall(samples.data(), samples.size(), 48000, 4800, 60.0), 1.0, 0.002));
+    CHECK(near(seconds_to_fall(samples.data(), samples.size(), 48000, 4800, 20.0), 1.0 / 3.0, 0.002));
+    CHECK(near(seconds_to_fall(samples.data(), samples.size(), 48000, 4800 + 24000, 60.0), 1.0, 0.002));
+    CHECK(near(seconds_to_fall(samples.data(), samples.size(), 48000, 4800, 6.0), 0.1, 0.002));
+    // Twice as loud is the same fall.
+    std::vector<float> louder = samples;
+    for (float& sample : louder) sample *= 2.0f;
+    CHECK(seconds_to_fall(louder.data(), louder.size(), 48000, 4800, 60.0) ==
+          seconds_to_fall(samples.data(), samples.size(), 48000, 4800, 60.0));
+
+    // A sound that stops at once has fallen at once.
+    std::vector<float> burst(48000, 0.0f);
+    for (std::size_t n = 0; n < 4800; ++n) burst[n] = 0.5f;
+    CHECK(near(seconds_to_fall(burst.data(), burst.size(), 48000, 0, 60.0), 0.1, 0.0005));
+    // No fall to find: silence, a start past the end, and a start after
+    // the sound.
+    const std::vector<float> silence(48000, 0.0f);
+    CHECK(seconds_to_fall(silence.data(), silence.size(), 48000, 0, 60.0) == -1.0);
+    CHECK(seconds_to_fall(burst.data(), burst.size(), 48000, 48000, 60.0) == -1.0);
+    CHECK(seconds_to_fall(burst.data(), burst.size(), 48000, 10000, 60.0) == -1.0);
+    // From samples that stop half a second into the falling tone, the fall
+    // comes out too short.
+    const double cut_short = seconds_to_fall(samples.data(), 4800 + 24000, 48000, 4800, 60.0);
+    CHECK(cut_short > 0.4 && cut_short < 0.5);
+}
+
 }  // namespace
 
 int main() {
@@ -119,5 +154,6 @@ int main() {
     test_strongest_of_several();
     test_constant_offset_is_not_a_pitch();
     test_nothing_to_find();
+    test_seconds_to_fall();
     return check_result();
 }

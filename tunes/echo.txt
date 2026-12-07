@@ -1,0 +1,20 @@
+minisynth 1
+tempo 120
+bars 2
+
+# One short note and its echoes. The delay line is outside the instrument:
+# it echoes everything the tune plays. Its first value is the time from a
+# sound to its echo, and from each echo to the next, in seconds. Its second
+# is the feedback: how tall each echo is against the one before, here a
+# half, so every echo is 6 dB quieter than the last. The note is over in
+# 0.175 seconds, so there is silence between it and each echo.
+delay 0.25 0.5
+
+instrument
+  osc1_wave saw
+  amp_attack 0.005
+  amp_release 0.05
+
+  # note  start  length  pitch  velocity
+  note 0 24 A4 0.5
+end

@@ -9,9 +9,11 @@ Almost nothing here is built yet; [FEATURES.md](FEATURES.md) tracks what is. The
 ### What it does
 
 - **Piano roll**: add, move, resize and delete notes with the mouse, snap to grid, scroll, a playhead, play/stop and loop.
-- **One subtractive instrument**: two oscillators, one low-pass filter, two envelopes, 17 knobs, 16 voices.
+- **One subtractive instrument**: two oscillators, a high-pass and a low-pass filter, two envelopes, 18 knobs, 16 voices.
+- **One delay** for the whole tune: echoes, with a time and a feedback amount.
+- **One simple reverb** for the whole tune, with how long it rings.
 - **One fixed-length loop**, a whole number of bars in 4/4. The length can be changed. There is no arrangement view.
-- **Render to WAV** with the same engine as live playback, also from the command line with no window. A render plays the loop once and lets the last release ring out, so the file can be longer than the loop.
+- **Render to WAV** with the same engine as live playback, also from the command line with no window. A render plays the loop once and lets the last release, the echoes and the reverb ring out, so the file can be longer than the loop.
 - **Save and load** a plain text tune file.
 - **Undo**, by keeping copies of the song.
 
@@ -22,7 +24,7 @@ Almost nothing here is built yet; [FEATURES.md](FEATURES.md) tracks what is. The
 - No second instrument or tracks. The design leaves room for them (see [Structure](#structure)).
 - No MIDI in or out, no plugins, no audio recording.
 - No automation lanes, tempo changes or time-signature changes.
-- No effects chain.
+- No effects chain. One delay and one reverb are all.
 - No drums: the patch has no noise source.
 - Very little text on screen. There is no font library, so every letter is a hand-drawn bitmap.
 
@@ -42,6 +44,7 @@ Almost nothing here is built yet; [FEATURES.md](FEATURES.md) tracks what is. The
 - **The instrument is one self-contained object.** It owns its patch and its voices and turns a list of notes into samples. Nothing about the patch or the voice pool is global. A second instrument later is a second object whose output is summed with the first.
 - **The piano roll edits a list of notes it is given.** It does not reach into the song for "the" note list.
 - **The piano roll is drawn into a picture in memory.** The window only copies that picture to the screen, and is the one part that uses SDL. The tests look at the picture and need no window.
+- **The delay and the reverb belong to the tune, not to the instrument.** They take the notes added up, the delay first and the reverb after it, so the echoes ring too, and a second instrument later gets both with the first.
 - **A master level with headroom** sits after the instrument, so 16 voices at full velocity stay inside the output range.
 
 ### Window side and audio side
@@ -54,7 +57,7 @@ Almost nothing here is built yet; [FEATURES.md](FEATURES.md) tracks what is. The
 
 ## The patch
 
-Two oscillators per voice, mixed, through one low-pass filter, shaped by an amp envelope. A second envelope moves the filter cutoff.
+Two oscillators per voice, mixed, through a high-pass filter and then a low-pass filter, shaped by an amp envelope. A second envelope moves the cutoff of the low-pass.
 
 | Section | Knob | File name | Range and unit |
 |---|---|---|---|
@@ -63,8 +66,9 @@ Two oscillators per voice, mixed, through one low-pass filter, shaped by an amp 
 | | Osc 2 pitch | `osc2_pitch` | −12 to +12 semitones |
 | | Osc 2 detune | `osc2_detune` | 0 to 50 cents |
 | | Mix | `mix` | 0 (all osc 1) to 1 (all osc 2) |
+| High-pass | Cutoff | `highpass` | 20 to 18000 Hz |
 | Filter | Cutoff | `cutoff` | 20 to 18000 Hz |
-| | Resonance | `resonance` | 0 (none) to 1 (just short of self-ringing) |
+| | Resonance | `resonance` | 0 (no peak) to 1 (a peak of 24 dB just under the cutoff) |
 | | Envelope amount | `env_amount` | octaves the filter envelope opens the cutoff |
 | Amp envelope | Attack | `amp_attack` | 0.001 to 5 seconds |
 | | Decay | `amp_decay` | 0.001 to 5 seconds |
@@ -79,6 +83,7 @@ Two oscillators per voice, mixed, through one low-pass filter, shaped by an amp 
 ### Fixed choices, with no knob
 
 - **Filter**: one 12 dB per octave low-pass, of a kind that stays stable when the cutoff moves fast.
+- **High-pass**: 12 dB per octave as well, before the low-pass, with no resonance and no envelope.
 - **Velocity** scales loudness only.
 - **Saw and square are band-limited** at their edges (polyBLEP or similar), so high notes do not produce false tones. The triangle's corners get the matching treatment.
 - **No randomness.** Oscillators always start at the same point in their cycle. The same song renders to the same samples every time.
@@ -87,7 +92,7 @@ Two oscillators per voice, mixed, through one low-pass filter, shaped by an amp 
 
 ### Left out of the patch
 
-An LFO for vibrato or filter movement (the first thing to add later), pulse width, noise, glide, unison, other filter types.
+An LFO for vibrato or filter movement (the first thing to add later), pulse width, noise, glide, unison, filter types other than these two.
 
 ## Tune file
 
@@ -97,6 +102,8 @@ Plain text, one item per line.
 minisynth 1
 tempo 120
 bars 2
+delay 0.375 0.4
+reverb 1.5
 
 instrument
   osc1_wave saw
@@ -131,6 +138,8 @@ end
 
 - **`minisynth 1`** is the format version and must be the first line.
 - **`tempo`** is in beats per minute. **`bars`** is the loop length. Bars are 4/4.
+- **`delay <seconds> <feedback>`** gives the tune echoes, and may be left out for none. The first value is the time from a sound to its echo and from each echo to the next, 0.001 to 2 seconds. The second is the feedback, 0 to 0.9: the level of the first echo against the sound, and of each echo against the one before.
+- **`reverb <seconds>`** gives the tune a reverb, and may be left out for none. The value is how long it rings, 0.2 to 10 seconds: the time its tail takes to fall by 60 dB after a sound has stopped.
 - **`instrument` … `end`** holds the patch and the notes. Indentation is only for looks.
 - **`note <start> <length> <pitch> <velocity>`**:
   - Start and length are whole ticks, 96 to a beat. A sixteenth is 24, a thirty-second is 12, an eighth-note triplet is 32. The 96 is fixed by the format version.
@@ -141,7 +150,8 @@ end
 ### Rules
 
 - An unknown word or a bad value is an error that names the line. Nothing is silently skipped.
-- A missing knob takes its default. The program always writes all 17.
+- A missing knob takes its default. The program always writes all 18.
+- `cutoff` and `highpass` are the exceptions. A tune with no `cutoff` line has no low-pass, and may not have a `resonance` line. A tune with no `highpass` line has no high-pass. A tune with neither is not filtered at all. What the program then writes is not decided.
 - A note must start before the end of the loop; the reader rejects one that does not. A note written to last beyond the end of the loop is cut off there: it sounds as if it had been written to end with the loop. Release tails still ring past the loop point during playback.
 - A line whose first non-space character is `#` is a comment. Comments are whole-line only, because `#` also appears in note names. The program does not keep comments when it saves.
 - Notes are written sorted by start, then pitch.
@@ -164,6 +174,9 @@ There is no sound card and no test library. The sound is checked by measuring sa
 | Detune | Two oscillators a few cents apart pulse in loudness at the difference of their frequencies |
 | Envelopes | Loudness in short windows: silent before the note, at peak after the attack time, at the sustain level after decay, silent after release |
 | Filter | With a saw, harmonics below the cutoff keep their level and those well above fall at about 12 dB per octave; resonance raises those near the cutoff; envelope amount makes the start of a note brighter than the end |
+| High-pass | With saws, a note under the cutoff loses its pitch and low overtones at 12 dB per octave, and the overtones over the cutoff keep their level |
+| Delay | A single short note comes back one delay time later, again and again, each echo at the feedback times the level of the one before; echoes add to whatever they land on |
+| Reverb | The tail of a single short note takes the reverb time to fall by 60 dB, give or take a tenth, and falls evenly on the way; the note itself is untouched until the tail begins |
 | Band-limiting | A high saw note has little energy where false tones would land, and clearly less than a naive saw |
 | Clicks | No large jump between neighbouring samples at note end or when a voice is taken |
 | Polyphony | A chord contains all its fundamentals; the 17th note takes the voice the rule says |

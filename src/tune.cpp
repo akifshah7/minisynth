@@ -1,8 +1,11 @@
 #include "tune.h"
 
+#include "delay.h"
 #include "envelope.h"
+#include "filter.h"
 #include "note.h"
 #include "number.h"
+#include "reverb.h"
 
 #include <algorithm>
 #include <fstream>
@@ -11,11 +14,11 @@
 
 namespace {
 
-// The 17 knobs of the design, in the order of its table.
+// The 18 knobs of the design, in the order of its table.
 const char* const kKnobs[] = {
-    "osc1_wave",     "osc2_wave",    "osc2_pitch",  "osc2_detune",   "mix",          "cutoff",
-    "resonance",     "env_amount",   "amp_attack",  "amp_decay",     "amp_sustain",  "amp_release",
-    "filter_attack", "filter_decay", "filter_sustain", "filter_release", "volume"};
+    "osc1_wave",   "osc2_wave",     "osc2_pitch",   "osc2_detune",    "mix",            "highpass",
+    "cutoff",      "resonance",     "env_amount",   "amp_attack",     "amp_decay",      "amp_sustain",
+    "amp_release", "filter_attack", "filter_decay", "filter_sustain", "filter_release", "volume"};
 
 struct WaveName {
     const char* name;
@@ -110,7 +113,9 @@ private:
         if (words.empty() || words[0][0] == '#') return true;
 
         const std::string& word = words[0];
-        const bool outside_word = word == "tempo" || word == "bars" || word == "instrument";
+        const bool outside_word =
+            word == "tempo" || word == "bars" || word == "delay" || word == "reverb" ||
+            word == "instrument";
         const bool inside_word = word == "note" || word == "end" || is_knob(word);
         if (!outside_word && !inside_word) {
             return fail(quoted(word) + " is not a word of the tune file");
@@ -127,6 +132,7 @@ private:
         }
 
         if (word == "note") return read_note(words);
+        if (word == "delay") return read_delay(words);
 
         const std::size_t values = word == "instrument" || word == "end" ? 0 : 1;
         if (words.size() != 1 + values) {
@@ -171,6 +177,18 @@ private:
             tune_.bars = static_cast<int>(bars);
             return true;
         }
+        if (word == "reverb") {
+            if (!first_time(word, reverb_line_)) return false;
+            double seconds = 0.0;
+            if (!parse_number(value, seconds) || seconds < kMinReverbSeconds ||
+                seconds > kMaxReverbSeconds) {
+                return fail("the time of a reverb must be a number of seconds from " +
+                            number_text(kMinReverbSeconds) + " to " + number_text(kMaxReverbSeconds) +
+                            ", not " + quoted(value));
+            }
+            tune_.reverb = seconds;
+            return true;
+        }
         if (word == "osc1_wave") {
             if (!first_time(word, wave_line_)) return false;
             for (const WaveName& known : kWaveNames) {
@@ -180,6 +198,37 @@ private:
                 }
             }
             return fail("osc1_wave must be saw, square, triangle or sine, not " + quoted(value));
+        }
+        if (word == "highpass") {
+            if (!first_time(word, highpass_line_)) return false;
+            double cutoff = 0.0;
+            if (!parse_number(value, cutoff) || cutoff < kMinCutoffHz || cutoff > kMaxCutoffHz) {
+                return fail("highpass must be a number of Hz from " + number_text(kMinCutoffHz) +
+                            " to " + number_text(kMaxCutoffHz) + ", not " + quoted(value));
+            }
+            tune_.highpass = cutoff;
+            return true;
+        }
+        if (word == "cutoff") {
+            if (!first_time(word, cutoff_line_)) return false;
+            double cutoff = 0.0;
+            if (!parse_number(value, cutoff) || cutoff < kMinCutoffHz || cutoff > kMaxCutoffHz) {
+                return fail("cutoff must be a number of Hz from " + number_text(kMinCutoffHz) +
+                            " to " + number_text(kMaxCutoffHz) + ", not " + quoted(value));
+            }
+            tune_.cutoff = cutoff;
+            return true;
+        }
+        if (word == "resonance") {
+            if (!first_time(word, resonance_line_)) return false;
+            double resonance = 0.0;
+            if (!parse_number(value, resonance) || resonance < kMinResonance ||
+                resonance > kMaxResonance) {
+                return fail("resonance must be a number from " + number_text(kMinResonance) +
+                            " to " + number_text(kMaxResonance) + ", not " + quoted(value));
+            }
+            tune_.resonance = resonance;
+            return true;
         }
         if (word == "amp_attack") {
             if (!first_time(word, attack_line_)) return false;
@@ -206,7 +255,30 @@ private:
             return true;
         }
         return fail("the knob " + quoted(word) +
-                    " is not built yet; only osc1_wave, amp_attack and amp_release are");
+                    " is not built yet; only osc1_wave, highpass, cutoff, resonance, amp_attack and amp_release are");
+    }
+
+    bool read_delay(const std::vector<std::string>& words) {
+        if (words.size() != 3) {
+            return fail("a delay is written \"delay <seconds> <feedback>\", with 2 values, not " +
+                        (words.size() == 1 ? "none" : std::to_string(words.size() - 1)));
+        }
+        if (!first_time(words[0], delay_line_)) return false;
+        TuneDelay delay;
+        if (!parse_number(words[1], delay.seconds) || delay.seconds < kMinDelaySeconds ||
+            delay.seconds > kMaxDelaySeconds) {
+            return fail("the time of a delay must be a number of seconds from " +
+                        number_text(kMinDelaySeconds) + " to " + number_text(kMaxDelaySeconds) +
+                        ", not " + quoted(words[1]));
+        }
+        if (!parse_number(words[2], delay.feedback) || delay.feedback < kMinDelayFeedback ||
+            delay.feedback > kMaxDelayFeedback) {
+            return fail("the feedback of a delay must be a number from " +
+                        number_text(kMinDelayFeedback) + " to " + number_text(kMaxDelayFeedback) +
+                        ", not " + quoted(words[2]));
+        }
+        tune_.delay = delay;
+        return true;
     }
 
     bool read_note(const std::vector<std::string>& words) {
@@ -249,6 +321,10 @@ private:
         if (tempo_line_ == 0) return fail("there is no \"tempo\" line");
         if (bars_line_ == 0) return fail("there is no \"bars\" line");
         if (instrument_line_ == 0) return fail("there is no \"instrument\"");
+        if (resonance_line_ != 0 && cutoff_line_ == 0) {
+            return fail("line " + std::to_string(resonance_line_) +
+                        ": \"resonance\" needs a \"cutoff\" line: a tune without one is not filtered");
+        }
 
         const int loop = loop_ticks(tune_);
         for (const TuneNote& note : tune_.notes) {
@@ -273,8 +349,13 @@ private:
     // The line each of these was given on, or 0 if it has not been.
     int tempo_line_ = 0;
     int bars_line_ = 0;
+    int delay_line_ = 0;
+    int reverb_line_ = 0;
     int instrument_line_ = 0;
     int wave_line_ = 0;
+    int highpass_line_ = 0;
+    int cutoff_line_ = 0;
+    int resonance_line_ = 0;
     int attack_line_ = 0;
     int release_line_ = 0;
 };

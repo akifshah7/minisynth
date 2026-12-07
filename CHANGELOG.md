@@ -2,6 +2,464 @@
 
 ## 2026-12-07
 
+### End of the day: filters and effects
+
+Where things stand after the filter and effect work, which came after the end-of-day summary for the window further down. The five entries below this one, newest first, have the detail.
+
+- Built: a low-pass filter with a cutoff and resonance, a high-pass filter, a delay and a simple reverb. All are set in the tune file, and a tune without their lines plays as it did.
+- The work is in the folder and not committed.
+- A rebuild from nothing gives no compiler warnings and all twelve CTest programs pass, twice over: `wav`, `measure`, `delay`, `envelope`, `filter`, `note`, `oscillator`, `reverb`, `tune`, `roll`, `window` and `cli`. Nothing was failing, so nothing was fixed. The commands in `README.md` all run, the one that clicks and drags under `xvfb-run` included, and `open` shows each of the four new tunes.
+- The wave commands and the two older tunes write the same bytes as at the last commit: 22 files compared, five of each wave and `scale.txt` and `chords.txt`.
+- `FEATURES.md` is brought up to date. What is built was ticked as it was built, with its checks; what follows is new today.
+
+The lines a tune file can now have:
+
+| Line | Where | What it does | Without it |
+|---|---|---|---|
+| `cutoff <Hz>`, 20 to 18000 | in the instrument | low-pass, 12 dB per octave, one for each note | no low-pass |
+| `resonance <0 to 1>` | in the instrument, needs `cutoff` | a peak just under the cutoff, 24 dB tall at 1 | 0, no peak |
+| `highpass <Hz>`, 20 to 18000 | in the instrument | high-pass, 12 dB per octave, one for each note, before the low-pass | no high-pass |
+| `delay <seconds> <feedback>`, 0.001 to 2 and 0 to 0.9 | outside the instrument | echoes of the whole tune, each at the feedback times the one before | no echoes |
+| `reverb <seconds>`, 0.2 to 10 | outside the instrument | a tail after the whole tune and its echoes that takes that long to fall by 60 dB | no reverb |
+
+What was measured, in short:
+
+- Low-pass: 3.01 dB down at the cutoff, with the cutoff anywhere from 20 to 18000 Hz, and about 12 dB more for each octave over it.
+- Resonance: the top of the peak is 2.4 dB up for each tenth of the knob, 24.00 dB at 1.
+- High-pass: a saw three octaves under the cutoff loses 36.1 dB at its pitch and 10.7 dB of its loudness; one on the cutoff loses 3.0 dB and 1.7 dB.
+- Delay: with `delay 0.25 0.5` the echoes of a short note land every 12000 samples, each 6.02 dB under the one before, and 16 are played.
+- Reverb: the tail of a short note takes between 90% and 102% of the time asked for to fall by 60 dB, at seven times from 0.2 to 10 seconds.
+
+Four tunes were added to try them with: `tunes/bass.txt` for the low-pass and resonance, `tunes/octaves.txt` for the high-pass, `tunes/echo.txt` for the delay and `tunes/room.txt` for the reverb.
+
+Settled:
+
+- A tune without a `cutoff` line is not filtered at all.
+- The resonance peak is 24 dB with the knob all the way up.
+- The high-pass line is called `highpass`.
+- The time of the delay is in seconds.
+- The reverb time is from 0.2 to 10 seconds.
+
+Changed in the design, and now in `DESIGN.md`:
+
+- The high-pass is an 18th knob. The design had one filter and 17 knobs.
+- The delay and the reverb. The design had no effects.
+- A tune without a `cutoff` line has no low-pass, where the design gave every missing knob a default.
+
+What we ran into: clipping. Everything built today can make a tune taller than its velocities, nothing turns it down, and `render` writes the file clipped with a warning. Measured:
+
+| What | How much taller |
+|---|---|
+| Resonance, a saw at velocity 0.5 with the cutoff on its 8th overtone | peaks at 0.49 with none, 1.11 at 0.5, 1.57 at 1 |
+| Resonance of 1, a note whose pitch sits on the cutoff | a sine 15.8 times its height, a square 20.2, a saw 10.1, a triangle 12.8 |
+| High-pass | a saw up to 2.0 times its height, a square up to 2.4, though both are quieter |
+| Delay, `tunes/scale.txt` with `delay 0.25 0.5` | 1.34 of full scale, from 0.90 |
+| Delay, a sound that never stops at a feedback of 0.9 | 10 times its level |
+| Reverb, `tunes/scale.txt` | 0.96 with `reverb 2`, 1.06 with `reverb 10` |
+| Reverb of 10 seconds, a square held on the worst pitch | 8.7 times its height |
+
+- They multiply: a resonant note is echoed, and the echoes ring.
+- The master level in the design was meant to make room for 16 voices. It will not cover a note that is 20 times its height.
+- `tunes/bass.txt` and `tunes/octaves.txt` have velocities of 0.4 to stay under full scale.
+- `FEATURES.md` has this as a line under "Sound engine" and, with what could be done about it, under "To decide".
+
+Other questions that came up and are now listed in `FEATURES.md` under "To decide":
+
+- What the tune file writer writes for a tune without a `cutoff`, `highpass`, `delay` or `reverb` line. The design has it always write every knob.
+- Whether the cutoffs follow the pitch of a note. They are the same for every note.
+- Whether the delay and the reverb get a level of their own. The first echo is at the feedback times the sound, and the reverb is at a fixed level.
+- Whether the reverb stays this simple, and whether the high-pass stays as plain as it is.
+- How long echoes and tails are played in a render, and what becomes of them in loop playback.
+- What a tune with a cutoff and no `resonance` line gets: 0 for now, where the design's example has 0.3.
+- The ranges of the delay.
+
+Not built, and now listed in `FEATURES.md`:
+
+- A clipping warning that says what made the tune too tall. It names the resonance, the delay and the reverb whenever the tune has them, whichever it was, never names the high-pass, and says "the notes add up to" when one note alone is clipped.
+- The delay and the reverb in the window. `open` shows the notes of a tune and nothing of its filters or effects.
+- A check that the low-pass stays stable while its cutoff moves. Nothing moves it yet.
+
+Added to "Later": `info` showing how bright a file is and how long it takes to die away, a reverb that sounds less simple, and faster tests.
+
+Known limits:
+
+- Nobody has heard any of it. Every number above was measured from samples.
+- CTest takes 30 seconds, where it took 12 before the filters.
+- A high feedback or a long reverb makes a long file: `delay 2 0.9` runs on for 254 seconds after the last note.
+
+### Reverb
+
+A second effect: a simple reverb for the whole tune, set in the tune file with how long it rings.
+
+Added:
+
+- `reverb <seconds>` in a tune file, outside the instrument like `delay`: `reverb 2`. The value is how long the reverb rings, 0.2 to 10 seconds: the time its tail takes to fall by 60 dB, to a thousandth, once a sound has stopped. A bad value is refused with its line: `line 4: the time of a reverb must be a number of seconds from 0.2 to 10, not "11"`.
+- `src/reverb.cpp`: a `Reverb` takes one sample in and gives one out, the sample that went in plus a tail. It is built the way Schroeder's first reverbs were:
+  - The sound goes into four delays of 29.7, 37.1, 41.1 and 43.7 ms that each feed back into themselves, and their echoes are added up. Each feeds back just so much that its echoes fall by 60 dB over the reverb time.
+  - Two all-pass delays of 5.0 and 1.7 ms after them break each echo into several.
+  - The tail is added to the sound at a quarter of what the delays give.
+- The reverb takes what comes out of the delay, so echoes ring too. It takes none of the 16 voices.
+- The tail rings out after the last note or echo. It is played for twice the reverb time, by when it is 120 dB down and the file ends in silence. The line `render` prints says so: `4.175 s with 0.175 s of release and reverb after the loop`.
+- `seconds_to_fall` in `src/measure.cpp`: how long a sound takes to fall by a number of dB from a given sample on. It adds up everything still to come from each moment, which falls smoothly where the tail itself flutters. `test_measure` checks it on a tone that falls by 60 dB a second.
+- `tunes/room.txt`: one short note with `reverb 2`.
+- `test_reverb`, a twelfth CTest program, for the reverb alone. Reverb checks in `test_tune` and `test_cli`.
+
+Measured, for the note of `tunes/room.txt`: a saw on A4 at velocity 0.5 that is over after 0.175 seconds. The times are from the end of the note to where what is still to come has fallen that far:
+
+| `reverb` | 20 dB down after | 40 dB down after | 60 dB down after | Of the time asked for |
+|---|---|---|---|---|
+| 0.2 | 0.057 s | 0.124 s | 0.194 s | 97% |
+| 0.5 | 0.155 s | 0.311 s | 0.450 s | 90% |
+| 1 | 0.293 s | 0.572 s | 0.954 s | 95% |
+| 2 | 0.515 s | 1.372 s | 1.909 s | 95% |
+| 3 | 1.009 s | 1.869 s | 3.055 s | 102% |
+| 5 | 1.653 s | 3.284 s | 4.911 s | 98% |
+| 10 | 3.277 s | 6.549 s | 9.854 s | 99% |
+
+- So the tail of a short note takes the time asked for to within a tenth, and mostly a little under it.
+- In the WAV file of `tunes/room.txt` the same measurement gives 1.912 seconds, against 1.909 before the file is rounded.
+- It does not fall evenly. With `reverb 2`, the loudness of the tail in stretches of a tenth of a second, against the first tenth after the note: 7.8 dB down after 0.25 s, 18.9 dB after 0.5 s, 28.9 dB after 0.75 s, 31.1 dB after 1 s, 37.3 dB after 1.25 s, 44.6 dB after 1.5 s, 52.8 dB after 1.75 s and 63.5 dB after 2 s. An even fall would be 7.5 dB every quarter of a second.
+- The tail of one sample of sound, with nothing to flutter against, falls evenly: 15 dB in each quarter of the time, and 60 dB in the time asked for and 0.03 seconds, at 0.2, 0.5, 1, 2, 5 and 10 seconds. The 0.03 seconds is the wait before the tail begins.
+- The note itself is untouched for its first 1427 samples, 29.7 ms, which is when the shortest delay first comes round.
+- The tail starts out 20.7 dB under the note with `reverb 0.2`, 12.1 dB under it with `reverb 2` and 10.4 dB under it with `reverb 10`. The note peaks at 0.601 with `reverb 2`, against 0.491 without: the start of its tail lands on the rest of it.
+
+Unchanged:
+
+- Tunes without a `reverb` line, and the wave commands: 25 files compared with the build before this entry, byte for byte. They are the five tunes that were in `tunes/` and 20 tunes with filters, with and without a delay, in all four waves.
+
+Changed:
+
+- The line `render` prints says `of release and reverb after the loop`, or `of release, echoes and reverb` for a tune with a delay as well.
+- The clipping warning of `render` ends `or the time of the reverb` when the tune has one.
+- `DESIGN.md` has the reverb: in what the program does, in the tune file with its meaning, and as a measured check.
+
+Settled:
+
+- The time of the delay is in seconds.
+
+Decided for now:
+
+- One value, the time. The level of the reverb is fixed.
+- The time is from 0.2 to 10 seconds. Under 0.2 the tail cannot be made as short as asked, because the two all-pass delays alone ring for 0.1 seconds.
+- The delay comes before the reverb.
+- The tail is played for twice the reverb time in a render.
+- A tune without the line has no reverb.
+
+Known limits:
+
+- It is a simple reverb and sounds like one. With only four delays the tail of a short note flutters, as the measurements show, and has a tone of its own. It is as bright at its end as at its start, where a room loses the high part first.
+- A note that is held builds the reverb up, the more the longer the time, and nothing turns the tune down. `tunes/scale.txt` peaks at 0.896 of full scale, at 0.958 with `reverb 2`, and with `reverb 10` it reaches 1.058 and is clipped. The warning names the reverb.
+- Worst is a held note on a pitch that one of the four delays rings at. The tallest found is a square at 134.6 Hz, five cycles to one trip round the 37.1 ms delay: 8.7 times its height after 20 seconds at `reverb 10`. At `reverb 2` the tallest found is 3.0 times, and at `reverb 0.2` 1.4 times.
+- A long time makes a long file: `reverb 10` adds 20 seconds after the last note.
+- The tail runs on after the loop and does not come round to its start, like a release and the echoes.
+- `seconds_to_fall` needs samples that go on until the sound has died away. From samples that stop while it still sounds, the fall comes out too short.
+- Nobody has heard it.
+
+### Delay
+
+The first effect, which the design did not have: a delay for the whole tune, set in the tune file with a time and a feedback amount. Everything the tune plays comes back as echoes.
+
+Added:
+
+- `delay <seconds> <feedback>` in a tune file, outside the instrument, beside `tempo` and `bars`: `delay 0.25 0.5`.
+  - The time is from a sound to its echo and from each echo to the next, 0.001 to 2 seconds. It goes to its nearest sample.
+  - The feedback is 0 to 0.9. The first echo is at the feedback times the level of the sound, and each one after at the feedback times the level of the one before. So every echo is quieter than the last by the same number of dB: 6.02 dB at a feedback of 0.5.
+  - A bad value is refused with its line: `line 4: the feedback of a delay must be a number from 0 to 0.9, not "0.95"`.
+- `src/delay.cpp`: a `Delay` takes one sample in and gives one out, the sample that went in plus the feedback times the sample that came out one delay time before.
+- The delay takes the notes of the tune added up, after their filters and envelopes. Echoes add to whatever is sounding when they land, and they take none of the 16 voices.
+- The echoes ring out after the last note. They are played until those still to come, added up, are under half a step of a 16-bit file for a sound at full scale; the file ends there, in silence. The line `render` prints says so: `4.175 s with 0.175 s of release and echoes after the loop`.
+- `tunes/echo.txt`: one short note with `delay 0.25 0.5`.
+- `test_delay`, an eleventh CTest program, for the delay alone. Delay checks in `test_tune` and `test_cli`.
+
+Measured, for `tunes/echo.txt`: a saw on A4 at velocity 0.5 that starts at sample 0 and is over after 8400 samples, 0.175 seconds, with `delay 0.25 0.5`. A quarter of a second is 12000 samples:
+
+| Echo | Lands at | Its level against the note | Its tallest sample in the WAV file |
+|---|---|---|---|
+| the note | 0 s, sample 0 | 0 dB | 16083 |
+| 1 | 0.25 s, sample 12000 | −6.02 dB | 8042 |
+| 2 | 0.5 s, sample 24000 | −12.04 dB | 4021 |
+| 3 | 0.75 s, sample 36000 | −18.06 dB | 2010 |
+| 4 | 1 s, sample 48000 | −24.08 dB | 1005 |
+| 5 | 1.25 s, sample 60000 | −30.10 dB | 503 |
+| 6 | 1.5 s, sample 72000 | −36.12 dB | 251 |
+| 7 | 1.75 s, sample 84000 | −42.14 dB | 126 |
+| 8 | 2 s, sample 96000 | −48.16 dB | 63 |
+| 9 | 2.25 s, sample 108000 | −54.19 dB | 31 |
+| 10 | 2.5 s, sample 120000 | −60.21 dB | 16 |
+| 11 | 2.75 s, sample 132000 | −66.23 dB | 8 |
+| 12 | 3 s, sample 144000 | −72.25 dB | 4 |
+| 13 | 3.25 s, sample 156000 | −78.27 dB | 2 |
+| 14 | 3.5 s, sample 168000 | −84.29 dB | 1 |
+| 15 | 3.75 s, sample 180000 | −90.31 dB | 0 |
+| 16 | 4 s, sample 192000 | −96.33 dB | 0 |
+
+- Before the file is rounded, every echo is the note again sample for sample, half as tall as the one before, and begins exactly 12000 samples after the one before began. The levels are of the pitch, 440 Hz, measured in each echo, and the tallest sample of each echo falls by the same 6.02 dB.
+- Between the note and each echo there are 3600 samples of silence.
+- 16 echoes are played. The 15th and 16th are under half a sample value in the file, which ends with the 16th, at 200400 samples, 4.175 seconds.
+
+What other feedbacks give, each echo against the one before, and how many echoes are played:
+
+| Feedback | Each echo is quieter by | Echoes played |
+|---|---|---|
+| 0.1 | 20.00 dB | 4 |
+| 0.25 | 12.04 dB | 8 |
+| 0.5 | 6.02 dB | 16 |
+| 0.7 | 3.10 dB | 34 |
+| 0.8 | 1.94 dB | 56 |
+| 0.9 | 0.92 dB | 127 |
+
+Unchanged:
+
+- Tunes without a `delay` line, and the wave commands: 24 files compared with the build before this entry, byte for byte. They are `scale.txt`, `chords.txt`, `bass.txt`, `octaves.txt` and 20 tunes with and without the filters in all four waves.
+- A `delay` with a feedback of 0 is the tune without a delay, sample for sample.
+
+Changed:
+
+- The line `render` prints says `of release and echoes after the loop` for a tune with a delay.
+- The clipping warning of `render` ends `or the feedback of the delay` when the tune has one.
+- `DESIGN.md` has the delay: in what the program does, in the tune file with its meaning, and as a measured check. "No effects chain" now says the one delay is all.
+
+Settled:
+
+- The high-pass line is called `highpass`.
+
+Decided for now:
+
+- The time is in seconds, like the envelope times, and does not follow the tempo. An eighth at 120 beats per minute is written `0.25`.
+- There are two values and no third for the level of the echoes: the first echo is at the feedback times the sound.
+- The line is outside the instrument. The delay belongs to the tune and echoes all of it.
+- The time goes up to 2 seconds and the feedback to 0.9.
+- A tune without the line has no echoes.
+
+Known limits:
+
+- Echoes add to the notes they land on and nothing turns the tune down, so a tune that fitted can clip once it has a delay. `tunes/scale.txt` peaks at 0.90 of full scale; with `delay 0.25 0.5` it reaches 1.34 and 189 samples are clipped. A sound that never stops is built up to 10 times its level at a feedback of 0.9. The warning names the feedback.
+- A high feedback makes a long file. With `delay 2 0.9` the echoes go on for 254 seconds after the last note: `tunes/scale.txt` becomes 258.1 seconds and 24.8 MB, and takes 1.8 seconds and 80 MB of memory to render.
+- The echoes run on after the loop and do not come round to its start, like a release.
+- With a delay time shorter than a cycle of a note the echoes are not heard apart: they change the tone of the note instead.
+- `info` gives one pitch and level for the whole file, which says nothing about the echoes. They were measured in the tests.
+- Nobody has heard it.
+
+### High-pass filter
+
+A second filter, which the design did not have: a high-pass with a cutoff, on its own line in the tune file. It takes the low part off a sound where the low-pass takes the high part off.
+
+Added:
+
+- `highpass <Hz>` in the instrument of a tune file, from 20 to 18000 Hz. A value outside that is refused with its line: `line 5: highpass must be a number of Hz from 20 to 18000, not "19000"`.
+- `HighPass` in `src/filter.cpp`: what lies over the cutoff passes at its level, the cutoff itself is 3 dB down, and each octave under it is 12 dB further down. It is the low-pass turned over, with no resonance.
+- In a tune with a `highpass` line every note has a high-pass of its own, which starts from silence when the note does. The wave goes through the high-pass, then through the low-pass if the tune has a `cutoff`, then through the amp envelope.
+- The line needs no `cutoff` line and a `cutoff` line needs no `highpass`: a tune may have either, both or neither. The high-pass may be set above the low-pass, which leaves little.
+- `tunes/octaves.txt`: the note A as a saw in six octaves, from A0 to A5, with `highpass 220`, the pitch of the fourth.
+- High-pass checks in `test_filter`, `test_tune` and `test_cli`.
+
+Measured, for the note A as a saw in six octaves at velocity 0.5, each alone in a tune with `highpass 220`, against the same tune without the line. "Loudness" is the level of the whole note, all its overtones together:
+
+| Note | Its pitch | 2nd overtone | 4th overtone | 8th overtone | Loudness | The note peaks at |
+|---|---|---|---|---|---|---|
+| A0, 27.5 Hz | −36.13 dB | −24.10 dB | −12.31 dB | −3.01 dB | −10.73 dB | 0.960, from 0.499 |
+| A1, 55 Hz | −24.10 dB | −12.31 dB | −3.01 dB | −0.26 dB | −7.79 dB | 0.960, from 0.499 |
+| A2, 110 Hz | −12.31 dB | −3.01 dB | −0.26 dB | −0.02 dB | −4.77 dB | 0.960, from 0.498 |
+| A3, 220 Hz | −3.01 dB | −0.26 dB | −0.02 dB | 0.00 dB | −1.66 dB | 0.968, from 0.495 |
+| A4, 440 Hz | −0.26 dB | −0.02 dB | 0.00 dB | 0.00 dB | −0.17 dB | 0.819, from 0.491 |
+| A5, 880 Hz | −0.02 dB | 0.00 dB | 0.00 dB | 0.00 dB | −0.01 dB | 0.643, from 0.482 |
+
+- A note under the cutoff loses 12 dB of its pitch for every octave it is under, and keeps every overtone that lies over the cutoff. So it gets thinner rather than silent: A0, three octaves under, has lost 36 dB of its pitch and 10.7 dB of its loudness.
+- In the WAV file of `tunes/octaves.txt`, at velocity 0.4, the pitches of the six notes are at 0.0040, 0.0159, 0.0618, 0.1801, 0.2470 and 0.2539 of full scale. Without the `highpass` line each is between 0.2544 and 0.2547.
+- Sines through a high-pass at 220 Hz come out 48.17 dB down at 13.75 Hz, 36.13 dB at 27.5 Hz, 24.10 dB at 55 Hz, 12.31 dB at 110 Hz, 3.01 dB at 220 Hz, 0.26 dB at 440 Hz and 0.02 dB at 880 Hz. The level at the cutoff is 0.7071 with the cutoff at 20, 100, 800, 5000, 12000 and 18000 Hz.
+- With `highpass 220` together with `cutoff 880` and `resonance 0.5`, the change at each overtone of a saw on A2 is the two changes added, to within 0.01 dB.
+
+Unchanged:
+
+- Tunes without a `highpass` line, and the wave commands: 23 files compared with the build before this entry, byte for byte. They are `scale.txt`, `chords.txt`, `bass.txt` and 20 tunes with a cutoff, with and without resonance, in all four waves.
+- The line `render` prints. It does not mention the filters.
+
+Changed:
+
+- `DESIGN.md` has the high-pass: 18 knobs where it had 17, the high-pass before the low-pass in the patch, and its measured check. Its resonance row gives the 24 dB peak in place of "just short of self-ringing".
+- The message for the 12 knobs still refused ends `only osc1_wave, highpass, cutoff, resonance, amp_attack and amp_release are`.
+
+Settled:
+
+- The resonance peak is 24 dB with the knob all the way up.
+
+Decided for now:
+
+- The line is called `highpass` and its value is the cutoff, with the range of the low-pass cutoff.
+- A tune without the line has no high-pass, as a tune without `cutoff` has no low-pass.
+- 12 dB per octave, as flat as it can be over the cutoff, with no resonance: `resonance` belongs to the low-pass and still needs a `cutoff` line.
+- The high-pass comes before the low-pass.
+- The cutoff is the same for every note, whatever its pitch.
+
+Known limits:
+
+- A high-passed note is quieter and yet taller, as the table shows: the drop of a saw and the edges of a square come through whole, from wherever the wave has fallen back to in between. A saw comes out up to 2.0 times its height and a square up to 2.4 times, measured over every note from `C0` to `B9` with cutoffs from 20 to 18000 Hz. A sine and a triangle stay within 1.12. So a saw above velocity 0.5 can clip on its own with a high-pass, and the clipping warning does not say why.
+- It reaches far over its cutoff for a wave with flat parts: a square on A2, 110 Hz, comes out 1.64 times its height with the high-pass down at 20 Hz, because its flat tops sag between the edges.
+- A level switched on comes through whole, is under a thousandth after one and a half cycles of the cutoff, and swings 21% past zero on the way.
+- Nothing moves the cutoff of the high-pass, and the filter envelope is not planned to.
+- Nobody has heard it.
+
+### Resonance
+
+`resonance` works in the tune file, next to `cutoff`. It raises what lies near the cutoff into a peak. The filter envelope is not built yet.
+
+Added:
+
+- `resonance <0 to 1>` in the instrument of a tune file, the range in `DESIGN.md`. A value outside it is refused with its line: `line 6: resonance must be a number from 0 to 1, not "1.5"`.
+- The top of the peak is 24 dB times the resonance above the level that came in: 6 dB at 0.25, 12 dB at 0.5, 24 dB at 1. It lies just under the cutoff, and nearer to it the higher the resonance.
+- `LowPass` in `src/filter.cpp` takes the resonance beside the cutoff. A resonance of 0 is the filter as it was.
+- Resonance checks in `test_filter`, `test_tune` and `test_cli`.
+
+Measured, for sines through a cutoff of 800 Hz, once the filter has settled. The top of the peak is the loudest sine that comes through, found by trying sines closer and closer together. Levels are in dB against the level that went in:
+
+| Resonance | Top of the peak | Where it lies | Level at the cutoff itself | An octave over, 1600 Hz | Rings for |
+|---|---|---|---|---|---|
+| 0 | no peak | | −3.01 dB | −12.35 dB | 2 cycles, 2.3 ms |
+| 0.1 | +2.40 dB | 646 Hz | +1.57 dB | −10.77 dB | 3 cycles |
+| 0.2 | +4.80 dB | 724 Hz | +4.39 dB | −10.25 dB | 4 cycles |
+| 0.3 | +7.20 dB | 759 Hz | +6.98 dB | −9.97 dB | 5 cycles |
+| 0.4 | +9.60 dB | 777 Hz | +9.48 dB | −9.82 dB | 7 cycles |
+| 0.5 | +12.00 dB | 787 Hz | +11.93 dB | −9.73 dB | 9 cycles, 11 ms |
+| 0.6 | +14.40 dB | 793 Hz | +14.36 dB | −9.68 dB | 11 cycles |
+| 0.7 | +16.80 dB | 796 Hz | +16.78 dB | −9.65 dB | 15 cycles |
+| 0.8 | +19.20 dB | 798 Hz | +19.19 dB | −9.63 dB | 20 cycles |
+| 0.9 | +21.60 dB | 799 Hz | +21.59 dB | −9.62 dB | 26 cycles |
+| 1 | +24.00 dB | 799 Hz | +24.00 dB | −9.61 dB | 35 cycles, 43 ms |
+
+- "Rings for" is how long the filter takes to fall to a thousandth, 60 dB down, after a single sample of sound. What rings is the cutoff.
+- With the cutoff at 20, 100, 5000 and 18000 Hz the top of the peak and the level at the cutoff are the same, to 0.01 dB.
+- At 20 and 100 Hz the ringing lasts as many cycles as at 800 Hz, which at 20 Hz and a resonance of 1 is 1.7 seconds. Near the top of the range it lasts more cycles, 114 at 18000 Hz, which is 6 ms.
+- Three octaves under the cutoff a sine is 0.14 dB up at most. Two octaves over it, it is 23.8 dB down at a resonance of 1, against 24.3 dB with none.
+
+Measured, for a tune of one saw on A2, 110 Hz, at velocity 0.5 with `cutoff 880`, against the same tune with no filter. The cutoff sits on the 8th overtone:
+
+| Resonance | 8th overtone, 880 Hz | 7th, 770 Hz | The pitch, 110 Hz | 32nd, 3520 Hz | The note peaks at |
+|---|---|---|---|---|---|
+| 0 | −3.01 dB | −2.00 dB | 0.00 dB | −24.39 dB | 0.487 |
+| 0.25 | +5.70 dB | +5.83 dB | +0.12 dB | −23.91 dB | 0.875 |
+| 0.5 | +11.93 dB | +9.82 dB | +0.13 dB | −23.85 dB | 1.111 |
+| 0.75 | +17.98 dB | +11.72 dB | +0.14 dB | −23.84 dB | 1.293 |
+| 1 | +24.00 dB | +12.35 dB | +0.14 dB | −23.83 dB | 1.574 |
+
+- In WAV files, the same tune at velocity 0.4 with the resonance at 0.5: the 8th overtone is 11.93 dB up, the 7th 9.82 dB and the 9th 8.18 dB.
+
+Changed:
+
+- `resonance` was refused as not built. The message for the 12 knobs still refused now ends `only osc1_wave, cutoff, resonance, amp_attack and amp_release are`.
+- `resonance` in a tune with no `cutoff` line is refused, a resonance of 0 included: `line 5: "resonance" needs a "cutoff" line: a tune without one is not filtered`. The two lines may come in either order.
+- The clipping warning of `render` ends `lower the velocities of the notes that sound together, or the resonance` when the tune has a resonance above 0.
+- `tunes/bass.txt` has `resonance 0.5` after its `cutoff 500`, and velocities of 0.4 where it had 0.6. With 0.6 it reached 1.32 of full scale and was clipped. It now peaks at 0.879, where its notes without the filter peak at 0.4.
+
+Unchanged:
+
+- Tunes without a `resonance` line, and the wave commands: 23 files compared with the build before this entry, byte for byte. They are the three tunes in `tunes/`, with `bass.txt` as it was, and 20 tunes with a cutoff from 20 to 18000 Hz in all four waves.
+
+Settled:
+
+- A tune without a `cutoff` line is not filtered at all. `DESIGN.md` says so.
+
+Decided for now:
+
+- The knob is even in dB: each tenth raises the top of the peak by 2.4 dB.
+- The peak is 24 dB at a resonance of 1. The design calls that end "just short of self-ringing"; at 24 dB the filter rings for 35 cycles and is well short of ringing on its own. It is one number in `src/filter.h`.
+- A tune with a cutoff and no `resonance` line gets 0, so a tune with only a cutoff sounds as it did. The design's example has 0.3.
+
+Known limits:
+
+- Resonance makes a note taller than its velocity, as the table shows, and nothing turns it down. How much depends on what sits near the cutoff. Worst is a note whose pitch is on the cutoff. The tallest each wave of height 1 came out, over every note from `C0` to `B9` with the cutoff on the note, just beside it, on its 2nd and 3rd overtones, and at 20, 100, 800, 2000, 8000 and 18000 Hz:
+
+  | Resonance | Sine | Square | Saw | Triangle |
+  |---|---|---|---|---|
+  | 0.25 | 2.0 | 2.5 | 1.8 | 1.6 |
+  | 0.5 | 4.0 | 5.0 | 2.6 | 3.2 |
+  | 0.75 | 7.9 | 10.1 | 5.1 | 6.4 |
+  | 1 | 15.8 | 20.2 | 10.1 | 12.8 |
+
+  So a tune that fitted under full scale can clip once it has resonance, and the warning says by how much. The cure for now is lower velocities or less resonance.
+- The level at the cutoff comes up fastest at the bottom of the knob: 4.6 dB over the first tenth, from 3 dB under the level that came in, and close to 2.4 dB a tenth from 0.4 on.
+- A long ring is cut short by the release of its note: the filter comes before the amp envelope, so nothing sounds once the release is over.
+- A level switched on swings up to 91% past itself at a resonance of 1, where it was 4.3% with none.
+- Nobody has heard it.
+
+### Low-pass filter with a cutoff
+
+The start of the filter, built after the end-of-day summary below. A tune file can set `cutoff`, and its notes then go through a low-pass filter. Resonance and the filter envelope are not built yet.
+
+Added:
+
+- `cutoff <Hz>` in the instrument of a tune file, from 20 to 18000 Hz, the range in `DESIGN.md`. A value outside it is refused with its line: `line 5: cutoff must be a number of Hz from 20 to 18000, not "19000"`.
+- `src/filter.cpp`: a `LowPass` takes one sample in and gives one out. What lies under the cutoff passes at its level, the cutoff itself is 3 dB down, and each octave over it is 12 dB further down.
+- It is a state variable filter in the form that stays stable when the cutoff moves from one sample to the next, the kind `DESIGN.md` asks for. Nothing moves the cutoff yet, so that is not tested.
+- In a tune with a cutoff every note has a filter of its own, which starts from silence when the note does. The wave goes through the filter and then through the amp envelope, as in the design. So a filtered note starts and ends where it did before, and is silent when its release is over.
+- `tunes/bass.txt`: a bass line of saws with `cutoff 500`.
+- `test_filter`, a tenth CTest program, for the filter alone. Cutoff checks in `test_tune` and `test_cli`.
+
+Measured, for sines through a cutoff of 500 Hz, once the filter has settled:
+
+| Sine | Level out, for 1 in | In dB |
+|---|---|---|
+| 62.5 Hz | 0.9999 | 0.00 |
+| 125 Hz | 0.9981 | −0.02 |
+| 250 Hz | 0.9702 | −0.26 |
+| 500 Hz, the cutoff | 0.7071 | −3.01 |
+| 1000 Hz | 0.2421 | −12.32 |
+| 2000 Hz | 0.0617 | −24.19 |
+| 4000 Hz | 0.0149 | −36.52 |
+| 8000 Hz | 0.0032 | −49.86 |
+
+- The level at the cutoff is 0.7071 with the cutoff at 20, 100, 800, 5000, 12000 and 18000 Hz.
+- The last octaves fall a little faster than 12 dB: the filter lets nothing through at half the sample rate, 24000 Hz.
+
+Measured, for a tune of one saw on A2, 110 Hz, at velocity 0.5, with `cutoff 880` against the same tune without the line. The cutoff sits on the 8th overtone:
+
+| Overtone | Without | With `cutoff 880` | Change |
+|---|---|---|---|
+| 1, 110 Hz | 0.3183 | 0.3183 | 0.00 dB |
+| 2, 220 Hz | 0.1591 | 0.1588 | −0.02 dB |
+| 4, 440 Hz | 0.0796 | 0.0772 | −0.26 dB |
+| 8, 880 Hz | 0.0397 | 0.0281 | −3.01 dB |
+| 16, 1760 Hz | 0.0198 | 0.0048 | −12.36 dB |
+| 32, 3520 Hz | 0.0098 | 0.0006 | −24.39 dB |
+| 64, 7040 Hz | 0.0046 | 0.0001 | −37.40 dB |
+
+- The two WAV files of that tune give the same changes to within 0.01 dB, down to the 64th overtone, which is 2 sample values tall in the filtered file.
+- The filtered note peaks at 0.4870 and the unfiltered one at 0.4977: the tip of a saw is made of its overtones.
+- `tunes/bass.txt` peaks at 0.5643 of full scale, and at 0.5979 with its cutoff line taken out. In its first note, an E2, the 12th overtone at 989 Hz is 12.1 dB further under the pitch than in a plain saw.
+
+Unchanged:
+
+- A tune without a `cutoff` line, and the wave commands: 22 files compared with the last commit, byte for byte, five of each wave and the two older tunes.
+- The line `render` prints. It does not mention the cutoff.
+
+Changed:
+
+- `cutoff` was refused as not built. The message for the 13 knobs still refused now ends `only osc1_wave, cutoff, amp_attack and amp_release are`.
+
+Decided for now:
+
+- A tune without a `cutoff` line is not filtered at all. The other knobs that are built default to the value in the design's example, which for the cutoff is 800 Hz; that would have made `tunes/scale.txt` and `tunes/chords.txt` duller, and would have ended the checks that hold a one-note tune against its test tone sample for sample. It is listed in `FEATURES.md` under "To decide".
+- With no resonance the filter is as flat as it can be under the cutoff, with no rise near it, and is 3 dB down at the cutoff.
+- The cutoff is the same for every note, whatever its pitch. A note far above the cutoff is nearly silent: at `cutoff 20` an A4 comes out 54 dB down.
+- `render` takes no option for the cutoff, and the wave commands have no `--cutoff`.
+
+Known limits:
+
+- No cutoff is the same as no filter. At 18000 Hz the overtones of a saw on A4 are 0.02 dB down at 8800 Hz, 0.23 dB at 13200 Hz and 2.43 dB at 17600 Hz, and the filter delays the wave a little, so single samples differ by up to 0.30 from the unfiltered tune at velocity 0.5.
+- A filtered wave swings past its height after each sharp edge. Measured over every note from `C0` to `B9` at height 1:
+
+  | Cutoff | Square peaks at | Saw peaks at |
+  |---|---|---|
+  | 100 Hz | 1.09 | 0.94 |
+  | 800 Hz | 1.09 | 1.07 |
+  | 2000 Hz | 1.09 | 1.08 |
+  | 8000 Hz | 1.12 | 1.12 |
+  | 18000 Hz | 1.23 | 1.20 |
+
+  A sine and a triangle stay within 1.04. So a filtered note can peak above its velocity, and can clip where the unfiltered one just fitted; the clipping warning counts it. A saw with the cutoff well under its top overtones peaks lower than unfiltered, as above.
+- The filter takes about one cycle of its cutoff to settle after a note starts: a level switched on is within 1% after 1.3 ms at 800 Hz, 10 ms at 100 Hz and 52 ms at 20 Hz. With a low cutoff that is longer than a short attack.
+- `info` on a filtered tune still gives one pitch and its level, which says nothing about how dull the sound is. The overtones above were measured in the tests.
+- Whether the filter sounds right nobody has heard. The numbers say how much of each frequency comes through.
+
 ### End of the day: the window
 
 Where things stand after the window work, which came after the end-of-day summary for tune files further down. The five entries below this one, newest first, have the detail.

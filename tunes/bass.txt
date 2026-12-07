@@ -1,0 +1,37 @@
+minisynth 1
+tempo 125
+bars 2
+
+# A bass line of saws through the low-pass filter. The cutoff is at 500 Hz,
+# so of each note only the overtones under that come through at their full
+# level, and the line is duller than the saws of scale.txt. The resonance
+# raises the overtones nearest the cutoff by up to 12 dB, which gives every
+# note a ring at 500 Hz and makes it taller: the velocities are 0.4 to stay
+# under full scale. Change the two lines, or take them out, to hear the
+# difference.
+instrument
+  osc1_wave saw
+  cutoff 500
+  resonance 0.5
+  amp_attack 0.005
+  amp_release 0.05
+
+  # note  start  length  pitch  velocity
+  note 0   36 E2 0.4
+  note 48  36 E2 0.4
+  note 96  36 E3 0.4
+  note 144 36 E2 0.4
+  note 192 36 G2 0.4
+  note 240 36 E2 0.4
+  note 288 36 A2 0.4
+  note 336 36 B2 0.4
+
+  note 384 36 E2 0.4
+  note 432 36 E2 0.4
+  note 480 36 E3 0.4
+  note 528 36 E2 0.4
+  note 576 36 D3 0.4
+  note 624 36 B2 0.4
+  note 672 36 A2 0.4
+  note 720 36 G2 0.4
+end

@@ -12,11 +12,17 @@ What minisynth is meant to do, ticked when it is built and tested. The reasoning
 - [x] Envelope: attack, a straight climb from 0 to 1
 - [x] Envelope: release, a straight fall to 0 over the release time from whatever level the note has reached
 - [ ] Envelope: decay and sustain; used for amp and for filter
-- [ ] Low-pass filter, 12 dB per octave, with cutoff, resonance and envelope amount
+- [x] Low-pass filter, 12 dB per octave, with a cutoff: one for each note, between its wave and its amp envelope
+- [x] Low-pass filter: resonance, a peak just under the cutoff whose top is 24 dB times the knob above the level that came in
+- [ ] Low-pass filter: envelope amount
+- [x] High-pass filter, 12 dB per octave, with a cutoff and nothing else: one for each note, before its low-pass
+- [x] Delay for the whole tune: everything it plays comes back one delay time later at the feedback times its level, again and again
+- [x] Simple reverb for the whole tune, after the delay: a tail that takes the reverb time to fall by 60 dB, made of four delays that feed back and two all-pass delays
 - [ ] Voice that copies what it needs from a note when it starts
 - [ ] Instrument object owning its patch and 16 voices, with a rule for taking a voice when all are busy
 - [x] Velocity scales loudness: it is the height of the note's wave
 - [ ] Master level with headroom
+- [ ] Something that keeps a tune under full scale when its notes come out taller than their velocities: resonance, the high-pass, the echoes of the delay and the reverb all make them so, far beyond the 16 voices the master level was meant to make room for
 - [ ] Loop playback of a fixed number of bars, with release tails ringing past the loop point
 - [ ] Same samples for any buffer size and on every run
 
@@ -24,14 +30,24 @@ What minisynth is meant to do, ticked when it is built and tested. The reasoning
 
 - [x] WAV writer, 16-bit mono
 - [x] WAV reader for 16-bit mono files, skipping chunks it does not need and refusing anything else with a reason, a folder included
-- [x] Tune file reader for the tempo, the bars, `osc1_wave`, `amp_attack`, `amp_release` and the notes, with errors that name the line
-- [ ] Tune file reader: the other 14 knobs; they are refused for now, with the line
+- [x] Tune file reader for the tempo, the bars, `osc1_wave`, `highpass`, `cutoff`, `resonance`, `amp_attack`, `amp_release` and the notes, with errors that name the line
+- [ ] Tune file reader: the other 12 knobs; they are refused for now, with the line
 - [ ] Tune file writer; load-then-save gives the same bytes
 - [x] `minisynth render <tune.txt> <file.wav>`: a tune played into a WAV file, once through the loop, with no window
 - [x] Notes that sound together in a tune are added up: chords, and notes that start while others sound; up to 16 at once, counting each until its release is over, and a 17th is refused with its line
 - [x] `render` warns when notes add up past full scale and the WAV file is clipped
+- [ ] A clipping warning that says what made the tune too tall: it says "the notes add up to" also when one note alone is clipped, names the resonance, the delay and the reverb whenever the tune has them, whichever it was, and never names the high-pass
 - [x] `amp_release` in a tune: each note holds to the end of its length and then falls to silence in a straight line over that time, in place of the fixed 5 ms fade
+- [x] `cutoff` in a tune, 20 to 18000 Hz: every note goes through the low-pass filter at that cutoff; a tune without the line is not filtered
+- [x] `resonance` in a tune, 0 to 1: the filter of every note raises what lies near the cutoff; refused with its line in a tune without a `cutoff` line, which is not filtered
+- [x] `render` names the resonance in its clipping warning when the tune has one
+- [x] `highpass` in a tune, 20 to 18000 Hz: every note goes through the high-pass filter at that cutoff, with or without a `cutoff` line; a tune without the line has no high-pass
 - [x] The WAV file of a tune is the loop, or as much longer as the last release runs past the end of it
+- [x] `delay <seconds> <feedback>` in a tune, outside the instrument: a time of 0.001 to 2 seconds and a feedback of 0 to 0.9; a tune without the line has no echoes
+- [x] The WAV file of a tune with a delay goes on after the last note until what is left of the echoes is too quiet for a 16-bit file to hold: 16 echoes at a feedback of 0.5, 127 at 0.9
+- [x] `render` says when the file runs past the loop for echoes, and names the feedback in its clipping warning when the tune has a delay
+- [x] `reverb <seconds>` in a tune, outside the instrument: how long it rings, 0.2 to 10 seconds; a tune without the line has no reverb
+- [x] The WAV file of a tune with a reverb goes on for twice the reverb time after the last note or echo, by when the tail is 120 dB down; `render` says so, and names the reverb in its clipping warning
 - [x] A note written to last beyond the end of the loop is cut off there and released like any note; one that starts at or after the end is refused with its line
 - [ ] Render a tune with the whole instrument: the rest of the patch and the master level
 
@@ -70,7 +86,8 @@ Not in the original design. Built first, to have a sound in a file and a way to 
 - [ ] Undo: a note that is deleted, moved or stretched cannot be had back, and a drag cannot be abandoned halfway
 - [ ] Scroll: only the rows fitted to the tune when it opens can be seen, clicked or dragged to, and a long loop is squeezed into the width, 15 pixels to a bar at 64 bars
 - [ ] Hear the notes from the window: it makes no sound; this waits for live playback
-- [ ] The 17 patch knobs
+- [ ] The 18 patch knobs
+- [ ] The delay and the reverb in the window: `open` shows the notes of a tune and nothing of its filters, delay or reverb
 - [ ] Hand-drawn bitmap font for note names and numbers
 - [ ] Change the loop length
 
@@ -79,6 +96,7 @@ Not in the original design. Built first, to have a sound in a file and a way to 
 - [x] Check macro and test programs run by CTest
 - [x] Routine that measures how much of one frequency is in a block of samples
 - [x] Routine that finds the strongest frequency in a block of samples, with a hand-written FFT
+- [x] Routine that measures how long a sound takes to fall by a number of dB from a given sample on
 - [x] Test-tone checks for each wave command: pitch, loudness, length, sample rate, shape between the fades, no click at either end
 - [x] Envelope checks: the attack climbs in equal steps, reaches 1 when its time is up and stays there; in a file, the loudness of each wave measured in short stretches follows it; the release falls in equal steps from the level reached, also from partway up the attack, is at 0 when its time is up and stays there
 - [x] Note name checks: every name from `C0` to `B9`, what is refused, and the pitch of each note
@@ -88,7 +106,17 @@ Not in the original design. Built first, to have a sound in a file and a way to 
 - [x] Chord checks: every note of a chord at its own level and no other pitch, notes together equal to each alone added up sample for sample, the same sound whatever the order in the file, a chord in a file against its test tones added up, the 16-note limit, the clipping warning
 - [x] Release checks: every sample of a note against the wave times attack, hold and release worked out by hand, for all four waves; the level along the release read off a square; a release in a file against the test tone turned down along a straight line; the length of the file when the last release runs past the loop; a voice kept until the release is over
 - [x] Loop end checks: a note written past the end of the loop equal to one written to end with it, sample for sample; held to the end of the loop and released after it; a cut note in a file against the test tone of the part that fits
-- [x] Robustness checks for what is built: the shortest notes, the lowest and highest pitches and the extremes of `amp_attack` and `amp_release`, for all four waves, give no invalid numbers
+- [x] Filter checks, on the filter alone: a sine under the cutoff passes at its level, one at the cutoff is 3 dB down, at 20 Hz, at 18000 Hz and between, and each octave over it is 12 dB further down; the overtones of a saw likewise; silence stays silent; a level switched on is settled on after a swing of 4.3% past it; twice the wave in is twice the wave out; how far a filtered wave swings past its height
+- [x] Cutoff checks, in a tune: every sample of a filtered note against the filtered wave times attack, hold and release worked out by hand, for all four waves; silence when the release is over; the overtones of a saw in a tune with a cutoff against the same tune without; filtered notes together equal to each alone added up, and the same note later the same samples later; no click at either end of a filtered square; a tune with the highest cutoff is not the tune without one; in a file, a tune with a cutoff against the same tune without, and `tunes/bass.txt`
+- [x] Resonance checks, on the filter alone: the loudest sine that comes through, found by trying them, is 6, 12, 18 and 24 dB up at a resonance of 0.25, 0.5, 0.75 and 1, at cutoffs of 100, 800 and 5000 Hz, and lies just under the cutoff; the level at the cutoff itself, also at 20 and 18000 Hz, and louder with every twentieth of the knob; three octaves under the cutoff and two and three over it nearly as without resonance; the ringing after one sample of sound is at the cutoff, lasts longer the higher the resonance and dies away; a level switched on is still settled on; how tall a wave whose pitch sits on the cutoff comes out
+- [x] Resonance checks, in a tune: the overtones of a saw at the cutoff and beside it against the same tune unfiltered, at five settings; every sample of a resonant note worked out by hand, and silence when its release is over; resonance 0 equal to no `resonance` line; notes together equal to each alone added up; in a file, a resonant tune against the same tune unfiltered, the warning when it is clipped, and `tunes/bass.txt`
+- [x] High-pass checks, on the filter alone: a sine over the cutoff passes at its level, one at the cutoff is 3 dB down, at 20 Hz, at 18000 Hz and between, and each octave under it is 12 dB further down; the overtones of a saw likewise; silence stays silent; a level switched on comes through whole and falls away to nothing; twice the wave in is twice the wave out; how tall a high-passed saw and square come out
+- [x] High-pass checks, in a tune: the note A as a saw in six octaves with the high-pass on the fourth, each against the same tune without it, at its pitch, at its 2nd overtone and in loudness; every sample of a high-passed note worked out by hand, alone and with a low-pass and resonance after it, for all four waves; a high-pass and a low-pass together take off what each does alone; in a file, a high-passed tune against the same tune without, and `tunes/octaves.txt`
+- [x] Delay checks, on the delay alone: the delay time as its nearest sample; one sample of sound back at the feedback times its height each delay time, and silence between; no feedback, no echoes; a sound longer than the delay time added to its own echoes sample for sample; a level that never stops built up to 10 times itself at the highest feedback; how many echoes are played, and that those left out add up to under half a step of a 16-bit file
+- [x] Delay checks, in a tune: the 16 echoes of a single short note, each on its sample, the note again sample for sample at half the height of the one before, 6.02 dB down each time, with silence between; a tune of chords and filters with a delay against the same tune without, every sample, at four delay times and feedbacks, for all four waves; what is left when the samples end; a feedback of 0 equal to no delay; 16 notes at once still played; in a file, a short note and its echoes against the note alone, the echoes too quiet for the file, the warning when echoes clip a tune, and `tunes/echo.txt`
+- [x] Reverb checks, on the reverb alone: silence stays silent; one sample of sound comes out as it went in and its tail begins 1427 samples later; that tail falls by 60 dB in the time asked for and 0.03 seconds, and by 15 dB in each quarter, at six times from 0.2 to 10 seconds; the tail of a tenth of a second of sine within a tenth of the time, where it starts against the sound, and gone by twice the time; twice the sound in is twice out; how tall a held note on the worst pitch comes out
+- [x] Reverb checks, in a tune: the tail of a single short note at seven times from 0.2 to 10 seconds, how long it takes to fall by 60 dB and where it is 20 and 40 dB down; the note untouched until its tail begins; a tune of chords, a filter and a delay with a reverb against the same tune through a delay and a reverb by hand, every sample; nothing left at the end; in a file, a short note with and without a reverb, the fall measured in the file, the line `render` prints, the warning when a held note clips, and `tunes/room.txt`
+- [x] Robustness checks for what is built: the shortest notes, the lowest and highest pitches and the extremes of `delay`, `reverb`, `highpass`, `cutoff`, `resonance`, `amp_attack` and `amp_release`, for all four waves, give no invalid numbers
 - [x] Same tune, same samples on every run
 - [x] Piano roll checks, on the picture in memory with no window: every note in its place pixel for pixel and nothing else in a note's colour, a note past the end of the loop drawn as one that ends with it, the shortest note in the longest loop, the lines at bars, beats and sixteenths, the rows and keyboard against the piano, every note from `C0` to `B9` on one picture
 - [x] Window checks with SDL's dummy video driver: it opens, closes on its close button and on Escape and on no other key, says why when no window can be opened, and refuses to open one nobody can see
@@ -97,7 +125,7 @@ Not in the original design. Built first, to have a sound in a file and a way to 
 - [x] Stretch checks, on the list of notes with no window: which columns of a note pick it up by its end, for wide and narrow notes; the length a whole number of sixteenths all along a pull, with the pointer in the last of them; the picture changed at the end of the note and nowhere else; the shortest and longest for notes on and off the grid, in a crowded loop, and for one that runs past the end of the loop; the start, row and other notes untouched; with the dummy video driver, a pull through mouse events, one let go outside the window, one with no movement, and none for another button
 - [x] Delete checks, on the list of notes with no window: a note deleted from any pixel of it and the rest of the list untouched, the picture then that of the notes left, nothing deleted from beside a note, the keyboard or outside the rows, the one on top where two overlap, one of two that are the same, the list down to empty; with the dummy video driver, right clicks through mouse events, the number of notes left, none for the middle button, and none while a note is being dragged
 - [ ] A check run by CTest that the window shows the picture: compared by hand for now, a screenshot under `xvfb-run` against the picture in memory
-- [ ] Measured checks still to build: osc 2 pitch and detune, decay and sustain, filter, clicks when a voice is taken, the 17th note taking the voice the rule says, headroom, robustness with the knobs still to come at their extremes
+- [ ] Measured checks still to build: osc 2 pitch and detune, decay and sustain, the envelope amount of the filter, the low-pass staying stable while its cutoff moves fast, clicks when a voice is taken, the 17th note taking the voice the rule says, headroom, robustness with the knobs still to come at their extremes
 - [ ] Buffer-size independence
 - [ ] Live output equals offline render under `SDL_AUDIODRIVER=dummy`, also while songs are swapped in
 - [x] WAV round trip
@@ -131,6 +159,22 @@ Not in the original design. Built first, to have a sound in a file and a way to 
 - [ ] Rule for which voice a new note takes; a tune with a 17th note sounding at once, counting those still in their release, is refused for now
 - [ ] How far the master level turns the instrument down; until it is built a render adds notes up as they are, so a loud chord is clipped, with a warning
 - [ ] Knob defaults and the range of the envelope amount; a tune file without them gets `osc1_wave saw`, `amp_attack 0.005` and `amp_release 0.3` for now, the values in the design's example
+- [x] A tune without a `cutoff` line is not filtered at all, so the tunes written before the filter sound as they did; no value of the knob gives the same, since at 18000 Hz the filter still turns the top overtones down a little
+- [ ] What the tune file writer writes for a tune without a `cutoff`, `highpass`, `delay` or `reverb` line; the design has it always write all 18 knobs, and each of those lines would change the sound of a tune that has none
+- [ ] What a tune with a cutoff and no `resonance` line gets; 0 for now, so a tune with only a cutoff sounds as it did, where the design's example has 0.3
+- [ ] What the filter is with a resonance of 0; for now it is as flat as it can be under the cutoff and 3 dB down at it
+- [x] How far the resonance goes: the top of the peak is 24 dB times the knob above the level that came in, so 24 dB at 1, where the filter rings for 35 cycles of the cutoff after a sharp edge
+- [ ] Whether the high-pass stays as plain as it is; for now it is 12 dB per octave like the low-pass, 3 dB down at its cutoff, with no resonance, and the filter envelope will not move it
+- [x] The high-pass line is called `highpass`, where the low-pass has `cutoff`
+- [ ] What keeps a tune under full scale. Nothing does for now: `render` writes the file clipped and warns. The filters, the delay and the reverb all make a tune taller than its velocities, and they multiply:
+  - Resonance: a saw at velocity 0.5 with the cutoff on its 8th overtone peaks at 0.49 with none, 1.11 at a resonance of 0.5 and 1.57 at 1. A note whose pitch sits on the cutoff is worst: at a resonance of 1 a sine is 15.8 times its height, a square 20.2, a saw 10.1 and a triangle 12.8.
+  - The low-pass with no resonance: a square swings 9% past its height after each edge with the cutoff at 2000 Hz or under, and up to 23% at 18000 Hz.
+  - The high-pass: a saw is up to 2.0 times its height and a square up to 2.4 times, though both are quieter.
+  - The delay: echoes add to the notes they land on. `tunes/scale.txt` peaks at 0.90 and reaches 1.34 with `delay 0.25 0.5`; a sound that never stops is built up to 10 times its level at a feedback of 0.9.
+  - The reverb: held notes build it up. `tunes/scale.txt` reaches 0.96 with `reverb 2` and 1.06 with `reverb 10`; a square held on the worst pitch is 8.7 times its height at 10 seconds.
+  - What could be done: a master level that turns everything down by a fixed amount, which would have to be 20 times to cover resonance alone; a limiter or a soft bend at the output, which changes the sound of loud tunes; a filter that turns its own sound down as its resonance goes up, and a delay and reverb that do the same; or leaving it to the tune, as now, with lower velocities. `tunes/bass.txt` and `tunes/octaves.txt` have velocities of 0.4 for this reason.
+- [ ] Whether the cutoffs follow the pitch of a note; they are the same for every note for now, so a note far over the low-pass cutoff is nearly silent and one far under the high-pass cutoff is thin
+- [ ] Whether the wave commands get a `--cutoff` beside `--attack`; not for now, the filter is heard through a tune only
 - [ ] The range of the tempo and of the bars; 20 to 400 beats per minute, fractions allowed, and 1 to 64 bars for now
 - [x] How a note in a tune ends: with its release, over `amp_release`; the fixed 5 ms fade is gone from tunes
 - [ ] Shape of decay and release: straight lines like the attack, or curves; the release is a straight line for now
@@ -145,7 +189,17 @@ Not in the original design. Built first, to have a sound in a file and a way to 
 - [x] A note written past the end of the loop is cut off there; one that starts at or after the end is refused
 - [ ] Whether the same note written twice is two notes; it is for now, and twice as loud
 - [ ] What the reader does with a note length too large to be a number of ticks; it is read as a billion ticks for now, which a save would not write back as it was
-- [ ] What becomes of a release that runs past the end of the loop in loop playback; in a render it follows the loop
+- [ ] What becomes of a release that runs past the end of the loop in loop playback, and of the echoes of a delay and the tail of a reverb; in a render they follow the loop
+- [x] The time of the delay is in seconds, like the envelope times, so it does not follow the tempo: an eighth at 120 beats per minute is written 0.25
+- [ ] Whether the reverb gets a level of its own; for now it is added at a quarter of what its delays give, so the tail of a short note starts out 10 to 21 dB under the note, nearer the longer the time, and a long time is also a loud reverb for notes that are held
+- [x] The reverb time is 0.2 to 10 seconds. Under 0.2 the tail cannot be made as short as asked: the all-pass delays alone ring for 0.1 seconds
+- [ ] Whether the reverb stays this simple; with four delays the tail of a short note flutters and has a tone of its own, it is as bright at its end as at its start, and a note held on a pitch one of the delays rings at is built up to as much as 8.7 times its height at 10 seconds
+- [ ] How long the tail is played in a render; twice the reverb time for now, by when it is 120 dB down
+- [ ] Whether the delay comes before the reverb; it does for now, so echoes ring, and the reverb is not echoed
+- [ ] The ranges of the delay; a time of 0.001 to 2 seconds and a feedback of 0 to 0.9 for now, which at their highest give 254 seconds of echoes after the last note
+- [ ] Whether the delay gets a level of its own; for now the first echo is at the feedback times the level of the sound, so quiet echoes are also few and many echoes are also loud
+- [ ] How long the echoes are played in a render; for now until those left, added up, are under half a step of a 16-bit file for a sound at full scale
+- [ ] Where the delay and the reverb sit against the master level; there is none yet, so nothing comes after them
 - [ ] Command-line options for rendering a tune; the wave commands take plain values in a fixed order, and `--attack`, and `render` takes the tune file and the WAV file and no options, for now
 - [ ] Number of undo steps
 
@@ -161,4 +215,7 @@ Not in the original design. Built first, to have a sound in a file and a way to 
 - `info` measuring the pitch of a whole long file, not only its first 21.85 s
 - `info` naming more than one pitch, or the pitch from moment to moment: for a tune or a chord it now names only the loudest
 - A render that brings the last release round to the start of the loop, for a file that repeats without a gap
-- Writing long files piece by piece: 600 s at 192000 samples per second now takes 680 MB of memory
+- Writing long files piece by piece: 600 s at 192000 samples per second now takes 680 MB of memory, and a tune with `delay 2 0.9` runs on for 254 s after its last note
+- `info` showing how bright a file is and how long it takes to die away: the overtones, echoes and tails of the filters, the delay and the reverb were all measured in the tests
+- A reverb that sounds less simple: more delays, and a tail that loses its high part first
+- Faster tests: CTest takes 30 seconds where it took 12, most of it in the filter, tune and command-line checks, which are built without optimisation

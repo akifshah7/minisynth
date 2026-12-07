@@ -1027,7 +1027,8 @@ void test_render_warns_when_a_chord_is_clipped(const std::string& path, const st
     CHECK(r.code == 0);
     CHECK(r.out.find("wrote " + path + ": 3 notes, ") == 0);
     CHECK(r.err.find("minisynth: warning: the notes add up to 2.4 of full scale at their loudest, and ") == 0);
-    CHECK(r.err.find(" samples were clipped") != std::string::npos);
+    CHECK(r.err.find(" samples were clipped; lower the velocities of the notes that sound together\n") !=
+          std::string::npos);
     const std::vector<int> clipped = check_header(path, 96000, 48000);
     if (clipped.size() != 96000) return;
     CHECK(*std::max_element(clipped.begin(), clipped.end()) == 32767);
@@ -1089,6 +1090,407 @@ void test_render_cuts_a_note_off_at_the_end_of_the_loop(const std::string& path,
     std::filesystem::remove(tune_path);
 }
 
+// How many dB louder one level is than another.
+double db_between(double level, double other) {
+    return 20.0 * std::log10(level / other);
+}
+
+// A tune with a cutoff against the same tune without one, both in files.
+// The note is a saw on A2, 110 Hz, for a bar of 2 seconds, and the cutoff
+// sits on its 8th overtone: the overtones under it keep their level and
+// those over it fall by 12 dB an octave.
+void test_render_with_a_cutoff(const std::string& path, const std::string& other_path,
+                               const std::string& tune_path) {
+    const std::string head = "minisynth 1\ntempo 120\nbars 1\ninstrument\n  osc1_wave saw\n";
+    const std::string tail = "  amp_attack 0.005\n  amp_release 0.1\n  note 0 384 A2 0.5\nend\n";
+    const std::string wrote = ": 1 note, 1 bar at 120 beats per minute, 2.1 s with 0.1 s of release after "
+                              "the loop, 100800 samples at 48000 per second, 16-bit mono\n";
+
+    write_text(tune_path, head + tail);
+    Run r = run({"render", tune_path, other_path});
+    CHECK(r.code == 0 && r.err.empty());
+    CHECK(r.out == "wrote " + other_path + wrote);
+    write_text(tune_path, head + "  cutoff 880\n" + tail);
+    r = run({"render", tune_path, path});
+    CHECK(r.code == 0 && r.err.empty());
+    CHECK(r.out == "wrote " + path + wrote);
+
+    const std::vector<int> plain = check_header(other_path, 100800, 48000);
+    const std::vector<int> filtered = check_header(path, 100800, 48000);
+    if (plain.size() != 100800 || filtered.size() != 100800) return;
+    const auto change = [&](int overtone) {
+        return db_between(level_in(filtered, 48000, 110.0 * overtone, 1.0, 2.0),
+                          level_in(plain, 48000, 110.0 * overtone, 1.0, 2.0));
+    };
+    CHECK(std::fabs(level_in(filtered, 48000, 110.0, 1.0, 2.0) - 0.5 * 2.0 / 3.14159265358979323846) <= 0.001);
+    CHECK(std::fabs(change(1)) <= 0.01);
+    CHECK(std::fabs(change(2)) <= 0.03);
+    CHECK(std::fabs(change(4) + 0.26) <= 0.02);
+    CHECK(std::fabs(change(8) + 3.01) <= 0.02);
+    CHECK(std::fabs(change(16) + 12.4) <= 0.1);
+    CHECK(std::fabs(change(32) + 24.4) <= 0.2);
+    // Both start at zero and are silent when the release is over, and the
+    // filtered file does not reach as high: a saw's tip is made of its
+    // overtones.
+    CHECK(filtered.front() == 0 && plain.front() == 0);
+    CHECK(std::abs(filtered.back()) <= 5 && std::abs(plain.back()) <= 5);
+    CHECK(*std::max_element(filtered.begin(), filtered.end()) <
+          *std::max_element(plain.begin(), plain.end()));
+
+    // The lowest and highest cutoffs are played, and one outside is not.
+    for (const char* cutoff : {"20", "18000"}) {
+        write_text(tune_path, head + "  cutoff " + cutoff + "\n" + tail);
+        r = run({"render", tune_path, path});
+        CHECK(r.code == 0 && r.err.empty());
+        const std::vector<int> samples = check_header(path, 100800, 48000);
+        CHECK(samples != plain);
+    }
+    std::filesystem::remove(tune_path);
+}
+
+// Resonance in files. The same saw on A2 with the cutoff on its 8th
+// overtone, 880 Hz, against the tune without a filter: with the resonance at
+// a half the 8th overtone is 11.9 dB louder than unfiltered, and the 7th
+// and 9th beside it are up as well.
+void test_render_with_resonance(const std::string& path, const std::string& other_path,
+                                const std::string& tune_path) {
+    const std::string head = "minisynth 1\ntempo 120\nbars 1\ninstrument\n  osc1_wave saw\n";
+    const std::string tail = "  amp_attack 0.005\n  amp_release 0.1\n  note 0 384 A2 0.4\nend\n";
+    write_text(tune_path, head + tail);
+    Run r = run({"render", tune_path, other_path});
+    CHECK(r.code == 0 && r.err.empty());
+    write_text(tune_path, head + "  cutoff 880\n  resonance 0.5\n" + tail);
+    r = run({"render", tune_path, path});
+    CHECK(r.code == 0 && r.err.empty());
+    CHECK(r.out == "wrote " + path +
+                       ": 1 note, 1 bar at 120 beats per minute, 2.1 s with 0.1 s of release after "
+                       "the loop, 100800 samples at 48000 per second, 16-bit mono\n");
+
+    const std::vector<int> plain = check_header(other_path, 100800, 48000);
+    const std::vector<int> resonant = check_header(path, 100800, 48000);
+    if (plain.size() != 100800 || resonant.size() != 100800) return;
+    const auto change = [&](int overtone) {
+        return db_between(level_in(resonant, 48000, 110.0 * overtone, 1.0, 2.0),
+                          level_in(plain, 48000, 110.0 * overtone, 1.0, 2.0));
+    };
+    CHECK(std::fabs(change(8) - 11.93) <= 0.03);
+    CHECK(std::fabs(change(7) - 9.82) <= 0.05);
+    CHECK(std::fabs(change(9) - 8.18) <= 0.05);
+    CHECK(change(1) >= 0.0 && change(1) <= 0.15);
+    CHECK(std::fabs(change(32) + 23.85) <= 0.2);
+    // The note is taller than without a filter, where it was no taller
+    // than its velocity, and still ends in silence.
+    const auto tallest = [](const std::vector<int>& samples) {
+        return std::max(*std::max_element(samples.begin(), samples.end()),
+                        -*std::min_element(samples.begin(), samples.end()));
+    };
+    CHECK(tallest(plain) <= 0.4 * 32767.0);
+    CHECK(tallest(resonant) > 0.85 * 32767.0 && tallest(resonant) < 0.92 * 32767.0);
+    CHECK(std::abs(resonant.back()) <= 5);
+
+    // All the way up, the same note at velocity 0.5 is 1.57 tall and is
+    // clipped. The warning names the resonance.
+    write_text(tune_path, head + "  resonance 1\n  cutoff 880\n  amp_attack 0.005\n  amp_release 0.1\n"
+                                 "  note 0 384 A2 0.5\nend\n");
+    r = run({"render", tune_path, path});
+    CHECK(r.code == 0);
+    CHECK(r.err.find("minisynth: warning: the notes add up to 1.57") == 0);
+    CHECK(r.err.find(" clipped; lower the velocities of the notes that sound together, or the resonance\n") !=
+          std::string::npos);
+    const std::vector<int> clipped = samples_in(read_file(path));
+    CHECK(!clipped.empty() && tallest(clipped) == 32767);
+    std::filesystem::remove(tune_path);
+}
+
+// A high-pass in files. A saw on A1, 55 Hz, with the high-pass at 220 Hz,
+// two octaves over it, against the tune without: the pitch is 24.1 dB down,
+// the 2nd overtone 12.3 dB, the 4th, on the cutoff, 3 dB, and the 8th
+// hardly at all.
+void test_render_with_a_highpass(const std::string& path, const std::string& other_path,
+                                 const std::string& tune_path) {
+    const std::string head = "minisynth 1\ntempo 120\nbars 1\ninstrument\n  osc1_wave saw\n";
+    const std::string tail = "  amp_attack 0.005\n  amp_release 0.1\n  note 0 384 A1 0.4\nend\n";
+    const std::string wrote = ": 1 note, 1 bar at 120 beats per minute, 2.1 s with 0.1 s of release after "
+                              "the loop, 100800 samples at 48000 per second, 16-bit mono\n";
+    write_text(tune_path, head + tail);
+    Run r = run({"render", tune_path, other_path});
+    CHECK(r.code == 0 && r.err.empty());
+    write_text(tune_path, head + "  highpass 220\n" + tail);
+    r = run({"render", tune_path, path});
+    CHECK(r.code == 0 && r.err.empty());
+    CHECK(r.out == "wrote " + path + wrote);
+
+    const std::vector<int> plain = check_header(other_path, 100800, 48000);
+    const std::vector<int> thinned = check_header(path, 100800, 48000);
+    if (plain.size() != 100800 || thinned.size() != 100800) return;
+    const auto change = [&](int overtone) {
+        return db_between(level_in(thinned, 48000, 55.0 * overtone, 1.0, 2.0),
+                          level_in(plain, 48000, 55.0 * overtone, 1.0, 2.0));
+    };
+    CHECK(std::fabs(change(1) + 24.10) <= 0.05);
+    CHECK(std::fabs(change(2) + 12.31) <= 0.03);
+    CHECK(std::fabs(change(4) + 3.01) <= 0.02);
+    CHECK(std::fabs(change(8) + 0.26) <= 0.02);
+    CHECK(std::fabs(change(64)) <= 0.02);
+    // It starts at zero and ends in silence, and is nearly twice as tall
+    // as the unfiltered note though it is quieter.
+    const auto tallest = [](const std::vector<int>& samples) {
+        return std::max(*std::max_element(samples.begin(), samples.end()),
+                        -*std::min_element(samples.begin(), samples.end()));
+    };
+    CHECK(thinned.front() == 0 && std::abs(thinned.back()) <= 5);
+    CHECK(tallest(plain) <= 0.4 * 32767.0);
+    CHECK(tallest(thinned) > 0.75 * 32767.0 && tallest(thinned) < 0.78 * 32767.0);
+
+    // With a low-pass and resonance as well, in any order, it is played
+    // and is another file again.
+    write_text(tune_path, head + "  resonance 0.3\n  cutoff 1500\n  highpass 220\n" + tail);
+    r = run({"render", tune_path, other_path});
+    CHECK(r.code == 0 && r.err.empty());
+    const std::vector<int> band = check_header(other_path, 100800, 48000);
+    CHECK(band != thinned && band != plain);
+    std::filesystem::remove(tune_path);
+}
+
+// The note A in six octaves through a high-pass on the fourth of them.
+void test_render_the_example_octaves(const std::string& path) {
+    const Run r = run({"render", std::string(TUNES_DIR) + "/octaves.txt", path});
+    CHECK(r.code == 0);
+    CHECK(r.err.empty());  // nothing over full scale, so no warning
+    CHECK(r.out == "wrote " + path +
+                       ": 6 notes, 2 bars at 120 beats per minute, 4 s, 192000 samples at 48000 per "
+                       "second, 16-bit mono\n");
+
+    // A beat is 24000 samples. Each note is a saw at 0.4, whose pitch
+    // without the high-pass would be at 0.4 times 2/pi. With it at 220 Hz
+    // the pitch of A0 is 36.1 dB under that, and each octave up brings it
+    // 12 dB nearer, until A3 on the cutoff is 3 dB under and A5 is whole.
+    const std::vector<int> samples = check_header(path, 192000, 48000);
+    if (samples.size() != 192000) return;
+    const double whole = 0.4 * 2.0 / 3.14159265358979323846;
+    const double down[] = {-36.13, -24.10, -12.31, -3.01, -0.26, -0.02};
+    for (std::size_t k = 0; k < 6; ++k) {
+        const std::vector<float> note = stretch_of(samples, 24000 * k + 1000, 24000 * k + 21000);
+        const double hz = 27.5 * static_cast<double>(1 << k);
+        CHECK(std::fabs(db_between(level_at(note.data(), note.size(), 48000, hz), whole) - down[k]) <= 0.1);
+    }
+    // The saws are nearly twice as tall as their velocity and stay under
+    // full scale, and each note is over before the next begins.
+    const int highest = *std::max_element(samples.begin(), samples.end());
+    const int lowest = *std::min_element(samples.begin(), samples.end());
+    CHECK(std::max(highest, -lowest) > 0.75 * 32767.0);
+    CHECK(highest < 0.8 * 32767.0 && lowest > -0.8 * 32767.0);
+    CHECK(silent(samples, 23500, 24000));
+    CHECK(silent(samples, 143500, 192000));
+}
+
+// A delay in files. One short note, a square on A4 at 0.5 that is over
+// after 6480 samples, with a delay of 0.3 seconds, 14400 samples, and a
+// feedback of 0.5: against the file of the same tune without the delay,
+// each echo is the note again 14400 samples after the one before, half as
+// tall.
+void test_render_with_a_delay(const std::string& path, const std::string& other_path,
+                              const std::string& tune_path) {
+    const std::string head = "minisynth 1\ntempo 120\nbars 1\n";
+    const std::string instrument = "instrument\n  osc1_wave square\n  amp_attack 0.005\n  amp_release 0.01\n"
+                                   "  note 0 24 A4 0.5\nend\n";
+    write_text(tune_path, head + instrument);
+    Run r = run({"render", tune_path, other_path});
+    CHECK(r.code == 0 && r.err.empty());
+    CHECK(r.out == "wrote " + other_path +
+                       ": 1 note, 1 bar at 120 beats per minute, 2 s, 96000 samples at 48000 per "
+                       "second, 16-bit mono\n");
+    write_text(tune_path, head + "delay 0.3 0.5\n" + instrument);
+    r = run({"render", tune_path, path});
+    CHECK(r.code == 0 && r.err.empty());
+    // 16 echoes are played: 6480 samples of note and 16 times 14400.
+    CHECK(r.out == "wrote " + path +
+                       ": 1 note, 1 bar at 120 beats per minute, 4.935 s with 2.935 s of release and "
+                       "echoes after the loop, 236880 samples at 48000 per second, 16-bit mono\n");
+
+    const std::vector<int> note = check_header(other_path, 96000, 48000);
+    const std::vector<int> echoed = check_header(path, 236880, 48000);
+    if (note.size() != 96000 || echoed.size() != 236880) return;
+    CHECK(std::equal(echoed.begin(), echoed.begin() + 14400, note.begin()));
+    CHECK(*std::max_element(note.begin(), note.begin() + 6480) == 16384);
+    for (std::size_t k = 1; k <= 16; ++k) {
+        const std::size_t lands = 14400 * k;
+        // The echo against the note turned down, each rounded to whole
+        // sample values on its own.
+        const double height = std::pow(0.5, static_cast<double>(k));
+        double furthest = 0.0;
+        for (std::size_t n = 0; n < 6480; ++n) {
+            furthest = std::max(furthest, std::fabs(echoed[lands + n] - height * note[n]));
+        }
+        CHECK(furthest <= 1.0);
+        CHECK(silent(echoed, lands - 7920, lands + 1));
+        // The 14th echo is one sample value tall, and the 15th and 16th
+        // are too quiet for the file.
+        const int tallest = *std::max_element(echoed.begin() + static_cast<std::ptrdiff_t>(lands),
+                                              echoed.begin() + static_cast<std::ptrdiff_t>(lands + 6480));
+        CHECK(tallest == (k <= 14 ? 16384 >> k : 0));
+    }
+    CHECK(echoed.back() == 0);
+
+    // Echoes that land on later notes can clip a tune that fitted without
+    // them, and the warning names the feedback.
+    write_text(tune_path, head + "delay 0.25 0.9\ninstrument\n  osc1_wave square\n  note 0 384 A4 0.5\nend\n");
+    r = run({"render", tune_path, path});
+    CHECK(r.code == 0);
+    CHECK(r.err.find("minisynth: warning: the notes add up to ") == 0);
+    CHECK(r.err.find(" clipped; lower the velocities of the notes that sound together, or the feedback "
+                     "of the delay\n") != std::string::npos);
+    std::filesystem::remove(tune_path);
+}
+
+// One short note and its echoes.
+void test_render_the_example_echo(const std::string& path) {
+    const Run r = run({"render", std::string(TUNES_DIR) + "/echo.txt", path});
+    CHECK(r.code == 0);
+    CHECK(r.err.empty());
+    CHECK(r.out == "wrote " + path +
+                       ": 1 note, 2 bars at 120 beats per minute, 4.175 s with 0.175 s of release and "
+                       "echoes after the loop, 200400 samples at 48000 per second, 16-bit mono\n");
+
+    // The note is a saw on A4 at 0.5 that is over after 8400 samples. The
+    // delay is a quarter of a second, 12000 samples, with a feedback of a
+    // half. So echo k begins at sample 12000 k and its pitch is at the
+    // level of the note's, 0.5 times 2/pi, halved k times.
+    const std::vector<int> samples = check_header(path, 200400, 48000);
+    if (samples.size() != 200400) return;
+    const double note_level = 0.5 * 2.0 / 3.14159265358979323846;
+    for (std::size_t k = 0; k <= 10; ++k) {
+        const std::size_t lands = 12000 * k;
+        const std::vector<float> echo = stretch_of(samples, lands + 240, lands + 6000);
+        const double level = level_at(echo.data(), echo.size(), 48000, 440.0);
+        CHECK(std::fabs(db_between(level, note_level) + 6.0206 * static_cast<double>(k)) <= 0.1);
+        // Each begins on its sample, after silence.
+        if (k > 0) CHECK(silent(samples, lands - 3600, lands + 1));
+        CHECK(!silent(samples, lands + 1, lands + 60));
+    }
+    CHECK(samples.back() == 0);
+}
+
+// The scaled samples of a whole file.
+std::vector<float> scaled(const std::vector<int>& samples) {
+    return stretch_of(samples, 0, samples.size());
+}
+
+// A reverb in files. One short note, a saw on A4 at 0.5 that is over after
+// 8400 samples, with a reverb of 1 second, against the file of the same
+// tune without it.
+void test_render_with_a_reverb(const std::string& path, const std::string& other_path,
+                               const std::string& tune_path) {
+    const std::string head = "minisynth 1\ntempo 120\nbars 1\n";
+    const std::string instrument = "instrument\n  osc1_wave saw\n  amp_attack 0.005\n  amp_release 0.05\n"
+                                   "  note 0 24 A4 0.5\nend\n";
+    write_text(tune_path, head + instrument);
+    Run r = run({"render", tune_path, other_path});
+    CHECK(r.code == 0 && r.err.empty());
+    write_text(tune_path, head + "reverb 1\n" + instrument);
+    r = run({"render", tune_path, path});
+    CHECK(r.code == 0 && r.err.empty());
+    // The tail is played for 2 seconds after the note, 0.175 seconds past
+    // the loop.
+    CHECK(r.out == "wrote " + path +
+                       ": 1 note, 1 bar at 120 beats per minute, 2.175 s with 0.175 s of release and "
+                       "reverb after the loop, 104400 samples at 48000 per second, 16-bit mono\n");
+
+    const std::vector<int> note = check_header(other_path, 96000, 48000);
+    const std::vector<int> roomy = check_header(path, 104400, 48000);
+    if (note.size() != 96000 || roomy.size() != 104400) return;
+    // The note is itself until its tail begins, and the file ends in
+    // silence.
+    CHECK(std::equal(roomy.begin(), roomy.begin() + 1427, note.begin()));
+    CHECK(!std::equal(roomy.begin() + 1427, roomy.begin() + 8400, note.begin() + 1427));
+    CHECK(silent(note, 8400, 96000));
+    CHECK(!silent(roomy, 8400, 48000));
+    CHECK(silent(roomy, 100000, 104400));
+    // The tail takes 0.95 seconds to fall by 60 dB after the note.
+    const std::vector<float> samples = scaled(roomy);
+    const double fall = seconds_to_fall(samples.data(), samples.size(), 48000, 8400, 60.0);
+    CHECK(std::fabs(fall - 0.954) <= 0.01);
+
+    // With a delay as well the echoes ring too, and the line says so.
+    write_text(tune_path, head + "delay 0.25 0.5\nreverb 1\n" + instrument);
+    r = run({"render", tune_path, path});
+    CHECK(r.code == 0 && r.err.empty());
+    CHECK(r.out == "wrote " + path +
+                       ": 1 note, 1 bar at 120 beats per minute, 6.175 s with 4.175 s of release, echoes "
+                       "and reverb after the loop, 296400 samples at 48000 per second, 16-bit mono\n");
+
+    // A held note builds the reverb up, and a tune that fitted is clipped.
+    // The warning names the reverb.
+    write_text(tune_path, head + "reverb 10\ninstrument\n  osc1_wave square\n  note 0 384 A4 0.9\nend\n");
+    r = run({"render", tune_path, path});
+    CHECK(r.code == 0);
+    CHECK(r.err.find("minisynth: warning: the notes add up to ") == 0);
+    CHECK(r.err.find(" clipped; lower the velocities of the notes that sound together, or the time of "
+                     "the reverb\n") != std::string::npos);
+    std::filesystem::remove(tune_path);
+}
+
+// One short note in a room.
+void test_render_the_example_room(const std::string& path) {
+    const Run r = run({"render", std::string(TUNES_DIR) + "/room.txt", path});
+    CHECK(r.code == 0);
+    CHECK(r.err.empty());
+    CHECK(r.out == "wrote " + path +
+                       ": 1 note, 2 bars at 120 beats per minute, 4.175 s with 0.175 s of release and "
+                       "reverb after the loop, 200400 samples at 48000 per second, 16-bit mono\n");
+
+    // The note is a saw on A4 at 0.5 that is over after 8400 samples, and
+    // the reverb is 2 seconds. Its tail takes 1.91 seconds to fall by
+    // 60 dB after the note, is 20 dB down after half a second and 40 dB
+    // down after 1.4, and the file ends in silence.
+    const std::vector<int> file = check_header(path, 200400, 48000);
+    if (file.size() != 200400) return;
+    const std::vector<float> samples = scaled(file);
+    CHECK(std::fabs(seconds_to_fall(samples.data(), samples.size(), 48000, 8400, 60.0) - 1.91) <= 0.01);
+    CHECK(std::fabs(seconds_to_fall(samples.data(), samples.size(), 48000, 8400, 20.0) - 0.515) <= 0.01);
+    CHECK(std::fabs(seconds_to_fall(samples.data(), samples.size(), 48000, 8400, 40.0) - 1.372) <= 0.01);
+    CHECK(silent(file, 190000, 200400));
+    // The note is taller for the start of its own tail, and under full
+    // scale.
+    const int highest = *std::max_element(file.begin(), file.end());
+    const int lowest = *std::min_element(file.begin(), file.end());
+    CHECK(std::max(highest, -lowest) > 0.55 * 32767.0);
+    CHECK(highest < 0.65 * 32767.0 && lowest > -0.65 * 32767.0);
+}
+
+void test_render_the_example_bass(const std::string& path) {
+    const Run r = run({"render", std::string(TUNES_DIR) + "/bass.txt", path});
+    CHECK(r.code == 0);
+    CHECK(r.err.empty());  // nothing over full scale, so no warning
+    CHECK(r.out == "wrote " + path +
+                       ": 16 notes, 2 bars at 125 beats per minute, 3.84 s, 184320 samples at 48000 "
+                       "per second, 16-bit mono\n");
+
+    // At 125 beats per minute a tick is 240 samples. The first note is a
+    // saw on E2, 82.407 Hz, at 0.4, held for 8640 samples, through a cutoff
+    // of 500 Hz with the resonance at a half. Its pitch is at the level of
+    // an unfiltered saw's. Its 6th overtone, 494 Hz, would be a 6th of
+    // that, and is 12 dB up, at the top of the peak. Its 12th, an octave
+    // over the cutoff, would be a 12th, and is 9.7 dB down.
+    const std::vector<int> samples = check_header(path, 184320, 48000);
+    if (samples.size() != 184320) return;
+    const std::vector<float> note = stretch_of(samples, 480, 8640);
+    const double pitch = level_at(note.data(), note.size(), 48000, 82.407);
+    const double sixth = level_at(note.data(), note.size(), 48000, 6 * 82.407);
+    const double twelfth = level_at(note.data(), note.size(), 48000, 12 * 82.407);
+    CHECK(std::fabs(pitch - 0.4 * 2.0 / 3.14159265358979323846) <= 0.01);
+    CHECK(std::fabs(db_between(sixth, pitch / 6.0) - 11.8) <= 0.5);
+    CHECK(std::fabs(db_between(twelfth, pitch / 12.0) + 9.7) <= 0.5);
+
+    // The resonance makes the notes taller than their velocity, and they
+    // stay under full scale.
+    CHECK(samples.front() == 0 && samples.back() == 0);
+    const int highest = *std::max_element(samples.begin(), samples.end());
+    const int lowest = *std::min_element(samples.begin(), samples.end());
+    CHECK(std::max(highest, -lowest) > 0.8 * 32767.0);
+    CHECK(highest < 0.9 * 32767.0 && lowest > -0.9 * 32767.0);
+}
+
 void test_render_refuses_a_bad_tune_and_writes_nothing(const std::string& path,
                                                        const std::string& tune_path,
                                                        const std::string& dir) {
@@ -1099,8 +1501,26 @@ void test_render_refuses_a_bad_tune_and_writes_nothing(const std::string& path,
     for (const Bad& bad : {
              Bad{"minisynth 1\ntempo 120\nbars 2\ninstrument\n  note 0 96 H4 0.8\nend\n",
                  ": line 5: the pitch of a note must be a name from C0 to B9"},
-             Bad{"minisynth 1\ntempo 120\nbars 2\ninstrument\n  cutoff 800\nend\n",
-                 ": line 5: the knob \"cutoff\" is not built yet"},
+             Bad{"minisynth 1\ntempo 120\nbars 2\ninstrument\n  env_amount 3\nend\n",
+                 ": line 5: the knob \"env_amount\" is not built yet"},
+             Bad{"minisynth 1\ntempo 120\nbars 2\ninstrument\n  cutoff 800\n  resonance 1.5\nend\n",
+                 ": line 6: resonance must be a number from 0 to 1, not \"1.5\""},
+             Bad{"minisynth 1\ntempo 120\nbars 2\ndelay 0.25 0.95\ninstrument\nend\n",
+                 ": line 4: the feedback of a delay must be a number from 0 to 0.9, not \"0.95\""},
+             Bad{"minisynth 1\ntempo 120\nbars 2\ndelay 3 0.5\ninstrument\nend\n",
+                 ": line 4: the time of a delay must be a number of seconds from 0.001 to 2, not \"3\""},
+             Bad{"minisynth 1\ntempo 120\nbars 2\ninstrument\n  delay 0.25 0.5\nend\n",
+                 ": line 5: \"delay\" belongs outside the instrument"},
+             Bad{"minisynth 1\ntempo 120\nbars 2\nreverb 11\ninstrument\nend\n",
+                 ": line 4: the time of a reverb must be a number of seconds from 0.2 to 10, not \"11\""},
+             Bad{"minisynth 1\ntempo 120\nbars 2\ninstrument\n  reverb 2\nend\n",
+                 ": line 5: \"reverb\" belongs outside the instrument"},
+             Bad{"minisynth 1\ntempo 120\nbars 2\ninstrument\n  highpass 19000\nend\n",
+                 ": line 5: highpass must be a number of Hz from 20 to 18000, not \"19000\""},
+             Bad{"minisynth 1\ntempo 120\nbars 2\ninstrument\n  resonance 0.3\nend\n",
+                 ": line 5: \"resonance\" needs a \"cutoff\" line: a tune without one is not filtered"},
+             Bad{"minisynth 1\ntempo 120\nbars 2\ninstrument\n  cutoff 19\nend\n",
+                 ": line 5: cutoff must be a number of Hz from 20 to 18000, not \"19\""},
              Bad{"minisynth 1\ntempo 120\nbars 2\ninstrument\n  note 768 96 C4 0.8\nend\n",
                  ": line 5: the note starts at or after the end of the loop"},
              Bad{"minisynth 1\nbars 2\ninstrument\nend\n", ": there is no \"tempo\" line"},
@@ -1363,6 +1783,15 @@ int main() {
     test_render_of_a_chord_is_its_test_tones_added(path, other_path, tune_path);
     test_render_warns_when_a_chord_is_clipped(path, tune_path);
     test_render_cuts_a_note_off_at_the_end_of_the_loop(path, other_path, tune_path);
+    test_render_with_a_cutoff(path, other_path, tune_path);
+    test_render_with_resonance(path, other_path, tune_path);
+    test_render_with_a_highpass(path, other_path, tune_path);
+    test_render_the_example_octaves(path);
+    test_render_with_a_delay(path, other_path, tune_path);
+    test_render_the_example_echo(path);
+    test_render_with_a_reverb(path, other_path, tune_path);
+    test_render_the_example_room(path);
+    test_render_the_example_bass(path);
     std::filesystem::remove(path);
     test_render_refuses_a_bad_tune_and_writes_nothing(path, tune_path, dir);
     test_open_shows_the_tune_in_a_window(tune_path);

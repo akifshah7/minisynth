@@ -1,0 +1,27 @@
+minisynth 1
+tempo 120
+bars 2
+
+# The note A in six octaves, from A0 at 27.5 Hz up to A5 at 880 Hz, as saws
+# through the high-pass filter. Its cutoff is at 220 Hz, the pitch of the
+# fourth note, A3. The notes under that lose their low part and sound
+# thinner the lower they are, and the two over it come through nearly as
+# they are. Take the highpass line out to hear all six at their full weight.
+#
+# A high-passed saw is nearly twice as tall as its velocity, though it is
+# quieter: the velocities are 0.4 to stay under full scale, and each note
+# is over before the next begins.
+instrument
+  osc1_wave saw
+  highpass 220
+  amp_attack 0.005
+  amp_release 0.05
+
+  # note  start  length  pitch  velocity
+  note 0   84 A0 0.4
+  note 96  84 A1 0.4
+  note 192 84 A2 0.4
+  note 288 84 A3 0.4
+  note 384 84 A4 0.4
+  note 480 84 A5 0.4
+end

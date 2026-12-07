@@ -127,3 +127,18 @@ Pitch strongest_frequency(const float* samples, std::size_t count, int sample_ra
     pitch.level = level(block, sample_rate, pitch.hz);
     return pitch;
 }
+
+double seconds_to_fall(const float* samples, std::size_t count, int sample_rate, std::size_t from,
+                       double db) {
+    if (from >= count) return -1.0;
+    std::vector<double> to_come(count + 1, 0.0);
+    for (std::size_t n = count; n-- > from;) {
+        to_come[n] = to_come[n + 1] + static_cast<double>(samples[n]) * samples[n];
+    }
+    if (to_come[from] <= 0.0) return -1.0;
+    const double fallen = to_come[from] * std::pow(10.0, -db / 10.0);
+    for (std::size_t n = from; n < count; ++n) {
+        if (to_come[n] < fallen) return static_cast<double>(n - from) / sample_rate;
+    }
+    return -1.0;
+}

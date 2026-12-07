@@ -237,8 +237,10 @@ int run_render(const std::vector<std::string>& args, std::ostream& out, std::ost
     // The file is longer than the loop when the last release runs past it.
     const std::size_t loop = loop_samples(tune);
     if (samples.size() > loop) {
-        out << " with " << static_cast<double>(samples.size() - loop) / kEngineSampleRate
-            << " s of release after the loop";
+        const bool echoes = tune.delay && tune.delay->feedback > 0.0;
+        out << " with " << static_cast<double>(samples.size() - loop) / kEngineSampleRate << " s of release"
+            << (echoes && tune.reverb ? ", echoes and reverb" : echoes ? " and echoes" : tune.reverb ? " and reverb" : "")
+            << " after the loop";
     }
     out << ", " << samples.size() << " samples at " << kEngineSampleRate << " per second, 16-bit mono\n";
 
@@ -254,7 +256,13 @@ int run_render(const std::vector<std::string>& args, std::ostream& out, std::ost
     if (clipped > 0) {
         err << "minisynth: warning: the notes add up to " << peak << " of full scale at their loudest, and "
             << clipped << (clipped == 1 ? " sample was" : " samples were")
-            << " clipped; lower the velocities of the notes that sound together\n";
+            << " clipped; lower the velocities of the notes that sound together"
+            // Resonance makes a note taller than its velocity on its own.
+            << (tune.resonance > 0.0 ? ", or the resonance" : "")
+            // Echoes add to whatever sounds when they land.
+            << (tune.delay && tune.delay->feedback > 0.0 ? ", or the feedback of the delay" : "")
+            // And so does the tail of a reverb, the more the longer it is.
+            << (tune.reverb ? ", or the time of the reverb" : "") << "\n";
     }
     return 0;
 }

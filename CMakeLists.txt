@@ -7,7 +7,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 add_compile_options(-Wall -Wextra)
 
-add_library(minisynth_core STATIC src/cli.cpp src/envelope.cpp src/measure.cpp src/note.cpp src/number.cpp src/oscillator.cpp src/render.cpp src/roll.cpp src/tone.cpp src/tune.cpp src/wav.cpp)
+add_library(minisynth_core STATIC src/cli.cpp src/delay.cpp src/envelope.cpp src/filter.cpp src/measure.cpp src/note.cpp src/number.cpp src/oscillator.cpp src/render.cpp src/reverb.cpp src/roll.cpp src/tone.cpp src/tune.cpp src/wav.cpp)
 target_include_directories(minisynth_core PUBLIC src)
 
 # The window is the only part that uses SDL, so everything else can be built
@@ -31,9 +31,17 @@ add_executable(test_measure tests/test_measure.cpp)
 target_link_libraries(test_measure PRIVATE minisynth_core)
 add_test(NAME measure COMMAND test_measure)
 
+add_executable(test_delay tests/test_delay.cpp)
+target_link_libraries(test_delay PRIVATE minisynth_core)
+add_test(NAME delay COMMAND test_delay)
+
 add_executable(test_envelope tests/test_envelope.cpp)
 target_link_libraries(test_envelope PRIVATE minisynth_core)
 add_test(NAME envelope COMMAND test_envelope)
+
+add_executable(test_filter tests/test_filter.cpp)
+target_link_libraries(test_filter PRIVATE minisynth_core)
+add_test(NAME filter COMMAND test_filter)
 
 add_executable(test_note tests/test_note.cpp)
 target_link_libraries(test_note PRIVATE minisynth_core)
@@ -42,6 +50,10 @@ add_test(NAME note COMMAND test_note)
 add_executable(test_oscillator tests/test_oscillator.cpp)
 target_link_libraries(test_oscillator PRIVATE minisynth_core)
 add_test(NAME oscillator COMMAND test_oscillator)
+
+add_executable(test_reverb tests/test_reverb.cpp)
+target_link_libraries(test_reverb PRIVATE minisynth_core)
+add_test(NAME reverb COMMAND test_reverb)
 
 add_executable(test_tune tests/test_tune.cpp)
 target_link_libraries(test_tune PRIVATE minisynth_core)
