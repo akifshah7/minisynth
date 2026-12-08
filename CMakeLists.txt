@@ -5,6 +5,14 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+# With no build type CMake gives the compiler no optimisation flag at all,
+# and a render takes five times as long. -DCMAKE_BUILD_TYPE=Debug still
+# gives a build for a debugger.
+get_property(multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+if(NOT multi_config AND NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Debug, Release, RelWithDebInfo or MinSizeRel" FORCE)
+endif()
+
 add_compile_options(-Wall -Wextra)
 
 add_library(minisynth_core STATIC src/cli.cpp src/delay.cpp src/envelope.cpp src/filter.cpp src/measure.cpp src/note.cpp src/number.cpp src/oscillator.cpp src/render.cpp src/reverb.cpp src/roll.cpp src/tone.cpp src/tune.cpp src/wav.cpp)

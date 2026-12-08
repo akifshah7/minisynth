@@ -20,6 +20,9 @@ struct WindowEvents {
     std::function<void(const TuneNote& from, const TuneNote& to)> note_stretched;
     // A right click deleted this note, which leaves so many notes.
     std::function<void(const TuneNote& note, std::size_t notes_left)> note_deleted;
+    // The window has been redrawn since it opened: it shows the notes as
+    // they are now. The four above are told first, when the mouse does it.
+    std::function<void()> redrawn;
 };
 
 // Opens a window with the tune's notes drawn as a piano roll, and returns
@@ -31,9 +34,15 @@ struct WindowEvents {
 // moving the mouse with the button held drags the note, as drag_note_to
 // describes, until the button is let go: by its right edge to stretch it,
 // by the rest of it to move it. Pressing the right button on a note deletes
-// it, unless a note is being dragged. The window works on a copy of the
-// tune, and there is no way to save it yet, so what is added, moved,
-// stretched and deleted is as it was the next time the tune is opened.
+// it, unless a note is being dragged.
+//
+// The window is redrawn once for all the clicks and movements that are
+// waiting when it comes to look, not once for each, so that a note being
+// dragged keeps up with the pointer however fast the mouse reports.
+//
+// The window works on a copy of the tune, and there is no way to save it
+// yet, so what is added, moved, stretched and deleted is as it was the next
+// time the tune is opened.
 //
 // This is the only part of the program that uses SDL.
 bool show_tune(const Tune& tune, const std::string& title, const WindowEvents& events, std::string& error);

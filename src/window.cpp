@@ -29,10 +29,15 @@ public:
           layout_(fit_roll(notes_, loop_ticks(tune), kWindowWidth, kWindowHeight)),
           image_(draw_roll(notes_, layout_)) {}
 
-    // Copies the picture into the window. The window's own pixels are lost
-    // whenever something covers it, so this is done again each time it is
-    // uncovered.
+    // Brings the picture up to date with the notes, if they have changed
+    // since it was drawn, and copies it into the window. The window's own
+    // pixels are lost whenever something covers it, so this is done again
+    // each time it is uncovered.
     bool present() {
+        if (stale_) {
+            image_ = draw_roll(notes_, layout_);
+            stale_ = false;
+        }
         SDL_Surface* picture = SDL_CreateRGBSurfaceWithFormatFrom(
             image_.pixels.data(), image_.width, image_.height, 32, image_.width * 4, SDL_PIXELFORMAT_RGB888);
         if (picture == nullptr) return false;
@@ -45,30 +50,33 @@ public:
 
     // The left button pressed at a pixel of the window: on a note it picks
     // the note up, elsewhere it may add one. Returns whether it added a note,
-    // which is then in `added` and in the picture.
+    // which is then in `added` and in the picture the next time it is
+    // presented.
     bool press(int x, int y, TuneNote& added) {
         dragging_ = pick_up_note(layout_, notes_, x, y, drag_);
         if (dragging_ || !add_note_at(layout_, notes_, x, y, added)) return false;
-        image_ = draw_roll(notes_, layout_);
+        stale_ = true;
         return true;
     }
 
     // The right button pressed at a pixel of the window. Returns whether it
-    // deleted a note, which is then in `deleted` and gone from the picture.
-    // While a note is being dragged it deletes nothing.
+    // deleted a note, which is then in `deleted` and gone from the picture
+    // the next time it is presented. While a note is being dragged it
+    // deletes nothing.
     bool right_press(int x, int y, TuneNote& deleted) {
         if (dragging_ || !delete_note_at(layout_, notes_, x, y, deleted)) return false;
-        image_ = draw_roll(notes_, layout_);
+        stale_ = true;
         return true;
     }
 
     std::size_t note_count() const { return notes_.size(); }
 
     // The mouse moved to a pixel, which may be outside the window. Returns
-    // whether that changed a note that is being dragged, in the picture too.
+    // whether that changed a note that is being dragged; the picture shows
+    // it the next time it is presented.
     bool move(int x, int y) {
         if (!dragging_ || !drag_note_to(layout_, notes_, drag_, x, y)) return false;
-        image_ = draw_roll(notes_, layout_);
+        stale_ = true;
         return true;
     }
 
@@ -89,6 +97,7 @@ private:
     std::vector<TuneNote> notes_;  // the window's own, edited freely
     RollLayout layout_;
     Image image_;
+    bool stale_ = false;  // the notes have changed since the picture was drawn
     bool dragging_ = false;
     RollDrag drag_;
 };
@@ -108,32 +117,42 @@ bool run(RollWindow& roll, const WindowEvents& events) {
     SDL_Event event;
     for (;;) {
         if (SDL_WaitEvent(&event) == 0) return false;
-        if (event.type == SDL_QUIT) return true;
-        if (event.type == SDL_KEYDOWN && event.key.keysym.sym == SDLK_ESCAPE) return true;
-        if (event.type == SDL_WINDOWEVENT && event.window.event == SDL_WINDOWEVENT_EXPOSED) {
+        // Everything that is waiting is worked through before the window is
+        // redrawn, once. A redraw takes longer than a mouse takes to report
+        // its next movement, so with one for each a dragged note would fall
+        // behind the pointer.
+        bool redraw = false;
+        do {
+            if (event.type == SDL_QUIT) return true;
+            if (event.type == SDL_KEYDOWN && event.key.keysym.sym == SDLK_ESCAPE) return true;
+            if (event.type == SDL_WINDOWEVENT && event.window.event == SDL_WINDOWEVENT_EXPOSED) {
+                redraw = true;
+            } else if (event.type == SDL_MOUSEBUTTONDOWN && event.button.button == SDL_BUTTON_LEFT) {
+                // In case the last drag ended where the window was not told.
+                put_down();
+                TuneNote added;
+                if (roll.press(event.button.x, event.button.y, added)) {
+                    redraw = true;
+                    if (events.note_added) events.note_added(added);
+                }
+            } else if (event.type == SDL_MOUSEBUTTONDOWN && event.button.button == SDL_BUTTON_RIGHT) {
+                TuneNote deleted;
+                if (roll.right_press(event.button.x, event.button.y, deleted)) {
+                    redraw = true;
+                    if (events.note_deleted) events.note_deleted(deleted, roll.note_count());
+                }
+            } else if (event.type == SDL_MOUSEMOTION) {
+                if (roll.move(event.motion.x, event.motion.y)) redraw = true;
+            } else if (event.type == SDL_MOUSEBUTTONUP && event.button.button == SDL_BUTTON_LEFT) {
+                // The note is put down where the button was let go, even if
+                // no movement was reported on the way there.
+                if (roll.move(event.button.x, event.button.y)) redraw = true;
+                put_down();
+            }
+        } while (SDL_PollEvent(&event) == 1);
+        if (redraw) {
             if (!roll.present()) return false;
-        } else if (event.type == SDL_MOUSEBUTTONDOWN && event.button.button == SDL_BUTTON_LEFT) {
-            // In case the last drag ended where the window was not told.
-            put_down();
-            TuneNote added;
-            if (roll.press(event.button.x, event.button.y, added)) {
-                if (!roll.present()) return false;
-                if (events.note_added) events.note_added(added);
-            }
-        } else if (event.type == SDL_MOUSEBUTTONDOWN && event.button.button == SDL_BUTTON_RIGHT) {
-            TuneNote deleted;
-            if (roll.right_press(event.button.x, event.button.y, deleted)) {
-                if (!roll.present()) return false;
-                if (events.note_deleted) events.note_deleted(deleted, roll.note_count());
-            }
-        } else if (event.type == SDL_MOUSEMOTION) {
-            if (roll.move(event.motion.x, event.motion.y) && !roll.present()) return false;
-        } else if (event.type == SDL_MOUSEBUTTONUP && event.button.button == SDL_BUTTON_LEFT) {
-            // The note is put down where the button was let go, even if no
-            // movement was reported on the way there.
-            const bool moved = roll.move(event.button.x, event.button.y);
-            if (moved && !roll.present()) return false;
-            put_down();
+            if (events.redrawn) events.redrawn();
         }
     }
 }

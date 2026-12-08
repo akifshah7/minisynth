@@ -83,6 +83,7 @@ Not in the original design. Built first, to have a sound in a file and a way to 
 - [x] Move a note by dragging it with the left button: into the row under the pointer and by whole sixteenths, as far as the edges of the loop and the rows the window shows; `open` prints the note as it was and as it is when the button is let go
 - [x] Stretch a note by dragging its right edge, the last 6 pixels of it, with the left button: longer or shorter by whole sixteenths, no shorter than one and no further than the end of the loop; `open` prints the note as it was and as it is when the button is let go
 - [x] Delete a note with a right click on it; `open` prints the note and how many notes are left
+- [x] The window redraws once for all the clicks and mouse movements that are waiting, not once for each, so a dragged note keeps up with the pointer: a redraw takes about 5.5 ms under `xvfb-run`, which is longer than a mouse takes to report its next movement
 - [ ] Save from the window: every note added, moved, stretched or deleted is lost when the window closes, and all that is kept of it is the line `open` prints for each change; this waits for the tune file writer
 - [ ] Load another tune from the window; a tune is opened by naming it to `open` for now
 - [ ] Undo: a note that is deleted, moved or stretched cannot be had back, and a drag cannot be abandoned halfway
@@ -92,6 +93,14 @@ Not in the original design. Built first, to have a sound in a file and a way to 
 - [ ] The delay and the reverb in the window: `open` shows the notes of a tune and nothing of its filters, delay or reverb
 - [ ] Hand-drawn bitmap font for note names and numbers
 - [ ] Change the loop length
+
+## Speed
+
+Not in the original design. Measured on the tune `tools/big_tune.py` writes: 64 bars at 48 beats per minute, 4608 notes, about 15 voices sounding throughout, both filters, a delay and a reverb, 327.8 s of sound.
+
+- [x] Builds are optimised unless another build type is asked for: `CMakeLists.txt` picks `Release` when none is given, where it used to give the compiler no optimisation flag; `render` of the big tune takes 3.8 s where it took 19, and writes the same bytes
+- [x] `tools/big_tune.py <tune.txt>`: writes the big tune, the same every time, so a render can be timed again later; it needs Python 3
+- [x] A dragged note keeps up with the pointer on a tune of any size: the redraw once for all that is waiting, under Window
 
 ## Testing
 
@@ -128,6 +137,7 @@ Not in the original design. Built first, to have a sound in a file and a way to 
 - [x] Drag checks, on the list of notes with no window: a note picked up by any pixel of it and by no other, the one on top where two overlap; the note under the pointer all along a drag and a whole number of sixteenths from where it began; the picture changed in the old box and the new one and nowhere else; the stops at the four edges, for a note off the grid and for one that runs past the end of the loop; the list kept in order and the other notes untouched; with the dummy video driver, a drag through mouse events, one let go outside the window, one with no movement, and none for another button
 - [x] Stretch checks, on the list of notes with no window: which columns of a note pick it up by its end, for wide and narrow notes; the length a whole number of sixteenths all along a pull, with the pointer in the last of them; the picture changed at the end of the note and nowhere else; the shortest and longest for notes on and off the grid, in a crowded loop, and for one that runs past the end of the loop; the start, row and other notes untouched; with the dummy video driver, a pull through mouse events, one let go outside the window, one with no movement, and none for another button
 - [x] Delete checks, on the list of notes with no window: a note deleted from any pixel of it and the rest of the list untouched, the picture then that of the notes left, nothing deleted from beside a note, the keyboard or outside the rows, the one on top where two overlap, one of two that are the same, the list down to empty; with the dummy video driver, right clicks through mouse events, the number of notes left, none for the middle button, and none while a note is being dragged
+- [x] Redraw checks with SDL's dummy video driver: 480 movements of a dragged note that are waiting when the window opens are one redraw and leave the note where the last one put it, a click that comes after a redraw gets a redraw of its own, and movements that change nothing get none
 - [ ] A check run by CTest that the window shows the picture: compared by hand for now, a screenshot under `xvfb-run` against the picture in memory
 - [ ] Measured checks still to build: osc 2 pitch and detune, decay and sustain, the envelope amount of the filter, the low-pass staying stable while its cutoff moves fast, clicks when a voice is taken, the 17th note taking the voice the rule says, headroom, robustness with the knobs still to come at their extremes
 - [ ] Buffer-size independence
@@ -228,4 +238,7 @@ Not in the original design. Built first, to have a sound in a file and a way to 
 - Writing long files piece by piece: 600 s at 192000 samples per second now takes 680 MB of memory, and a tune with `delay 2 0.9` runs on for 254 s after its last note
 - `info` showing how bright a file is and how long it takes to die away: the overtones, echoes and tails of the filters, the delay and the reverb were all measured in the tests
 - A reverb that sounds less simple: more delays, and a tail that loses its high part first
-- Faster tests: CTest takes 30 seconds where it took 12, most of it in the filter, tune and command-line checks, which are built without optimisation
+- Link-time optimisation (`-flto`): in a trial build it took making the samples of the big tune from 3.47 s to 2.08 s with the same bytes in the WAV file, because each part's `next()` is in a file of its own and cannot otherwise be built into the note loop; left off for now
+- A faster note loop: of the 3.5 s the optimised build spends making the samples of the big tune, the oscillators take 1.3 s, the two filters 1.2 s and the envelope 0.5 to 0.75 s, all once for each note that sounds; the reverb takes 0.18 s, the delay 0.05 s and writing the file 0.11 s
+- Redrawing less of the window: every redraw draws the whole roll again, 0.85 ms for the big tune, and copies the whole picture into the window, 4.7 ms under `xvfb-run`; how long the copy takes on a real screen is not measured
+- The line `XIO: fatal IO error` that the screenshot command in `README.md` ends with when it kills the window; it was there before the window was changed and has not been looked into

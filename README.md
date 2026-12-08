@@ -2,7 +2,7 @@
 
 A small software synthesizer with a piano roll, in C++. So far it can only write a sine, square, saw or triangle test tone to a WAV file, play a tune file of notes and chords into a WAV file, through a high-pass filter and a low-pass filter with resonance and with the echoes of a delay and the tail of a reverb if the tune asks for them, show the notes of a tune file as a piano roll in a window where they can be added, moved, stretched and deleted with the mouse but not yet saved or heard, and summarise a WAV file; [FEATURES.md](FEATURES.md) tracks what is built.
 
-    cmake -S . -B build -G Ninja
+    cmake -S . -B build -G Ninja                  # optimised; add -DCMAKE_BUILD_TYPE=Debug for a build for a debugger
     cmake --build build
     ./build/minisynth sine scratch/sine440.wav    # one second of a 440 Hz sine, faded in and out over 5 ms
     ./build/minisynth sine scratch/c4.wav 261.63  # the same at a pitch of your choice, in Hz
@@ -30,3 +30,9 @@ A small software synthesizer with a piano roll, in C++. So far it can only write
 On a machine with no screen, `open` runs under `xvfb-run`, and a screenshot shows what is in the window. `xdotool` can click and drag in it first, here a click on the pixel 700 across and 150 down and then a drag of the note that adds to 770 across and 230 down; `click 3` is a right click:
 
     xvfb-run -a sh -c './build/minisynth open tunes/chords.txt & sleep 1; id=$(xdotool search --name "^minisynth - "); xdotool mousemove --window $id 700 150 click 1 sleep 0.2 mousedown 1 mousemove --window $id 770 230 sleep 0.2 mouseup 1; sleep 0.5; xwd -silent -id $id | convert xwd:- scratch/chords.png; kill $!'
+
+To time a render, `tools/big_tune.py` writes a long tune that is the same every time: 64 bars at 48 beats per minute, 4608 notes, about 15 voices sounding throughout, both filters, a delay and a reverb. It needs Python 3. The WAV file is 31.5 MB, so delete both files afterwards:
+
+    python3 tools/big_tune.py scratch/big.txt
+    time ./build/minisynth render scratch/big.txt scratch/big.wav
+    rm scratch/big.txt scratch/big.wav

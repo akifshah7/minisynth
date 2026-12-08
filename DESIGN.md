@@ -44,6 +44,7 @@ Almost nothing here is built yet; [FEATURES.md](FEATURES.md) tracks what is. The
 - **The instrument is one self-contained object.** It owns its patch and its voices and turns a list of notes into samples. Nothing about the patch or the voice pool is global. A second instrument later is a second object whose output is summed with the first.
 - **The piano roll edits a list of notes it is given.** It does not reach into the song for "the" note list.
 - **The piano roll is drawn into a picture in memory.** The window only copies that picture to the screen, and is the one part that uses SDL. The tests look at the picture and need no window.
+- **The window redraws once for everything that is waiting.** It works through all the clicks and mouse movements in its queue, changing the notes, and only then draws the picture and copies it to the screen. A redraw takes longer than a mouse takes to report its next movement, so one for each would leave a dragged note behind the pointer.
 - **The delay and the reverb belong to the tune, not to the instrument.** They take the notes added up, the delay first and the reverb after it, so the echoes ring too, and a second instrument later gets both with the first.
 - **A master level with headroom** sits after the instrument, so 16 voices at full velocity stay inside the output range.
 

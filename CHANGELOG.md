@@ -2,6 +2,96 @@
 
 ## 2026-12-08
 
+### End of the day: speed
+
+No new features: minisynth felt slow on long tunes, in `render` and in the window, and both were measured and then fixed. The two entries below this one have the detail.
+
+| What felt slow | What it was | Outcome |
+|---|---|---|
+| `render` of a long tune | `CMakeLists.txt` named no build type, so nothing was optimised | Fixed: builds are `Release` unless asked otherwise. The big tune renders in 3.8 s where it took 19, to the same bytes |
+| The window on a long tune | Not the size of the tune: a redraw is 5.5 ms for 4608 notes and 5.2 ms for 16. A redraw for every mouse movement, each finished before the next movement was read, left a dragged note behind the pointer | Fixed: the window works through all that is waiting and redraws once. 301 movements at once are 9 or 10 redraws where they were 302, and the note is put down 0.01 s after the last where it was about 1.6 s |
+
+Where things stand:
+
+- A rebuild from nothing gives no compiler warnings and all twelve CTest programs pass, twice over, in 6 seconds where they took 31. Nothing was failing at the end of the day.
+- They pass in a build with `-DCMAKE_BUILD_TYPE=Debug` as well, which is the build as it was before today.
+- The six example tunes and the big tune write the same WAV bytes as at the start of the day.
+- The work is in the folder and not committed.
+
+Decided:
+
+- Link-time optimisation stays off for now, though it was measured.
+- The big tune generator is kept, in `tools/`, and stays in Python.
+
+Changed in the design, and now in `DESIGN.md`:
+
+- The window redraws once for everything that is waiting, under Structure.
+
+New in `FEATURES.md`:
+
+- A section Speed, ticked: the optimised build, `tools/big_tune.py`, and the dragged note that keeps up.
+- Ticked under Window and under Testing: the redraw once for all that is waiting, and its checks.
+- Gone from "Later, not planned now": faster tests, which the optimised build gave.
+- New under "Later, not planned now", each with what was measured:
+  - Link-time optimisation: making the samples of the big tune goes from 3.47 s to 2.08 s, with the same bytes.
+  - A faster note loop: where the 3.5 s go now. Oscillators 1.3 s, the two filters 1.2 s, the envelope 0.5 to 0.75 s; the reverb, the delay and writing the file are 0.35 s together.
+  - Redrawing less of the window: 4.7 of the 5.5 ms of a redraw are the copy into the window, which is not measured on a real screen.
+  - The line `XIO: fatal IO error` at the end of the screenshot command in `README.md`, which was there before today's changes.
+
+### The window redraws once for all the mouse movements that are waiting
+
+A note dragged in the window fell behind the pointer.
+
+What was wrong:
+
+- The window redrew for every mouse movement that changed the note, and read the next movement only when that was done.
+- One redraw takes about 5.5 ms under `xvfb-run`: 0.85 ms to draw the roll of a 4608 note tune into memory and 4.7 ms to copy the picture into the window. It is 5.2 ms for a tune of 16 notes, so the size of the tune hardly matters.
+- A mouse can report faster than that. 301 movements that arrived within 0.05 s took 1.7 s to work through, with 302 redraws.
+
+Fixed:
+
+- The window works through every click and movement that is waiting, changing the notes as before, and then redraws once if any of them changed what it shows.
+- The picture in memory is drawn then too, not at each change.
+- `open` prints the line for a note that was added or deleted just before the window shows it, not just after.
+
+Measured in `minisynth open` on the 4608 note tune of `tools/big_tune.py`, dragging a note up and down a row with `xdotool`:
+
+| 301 movements | Before | After |
+|---|---|---|
+| All at once, in 0.05 s: redraws | 302 | 9 or 10 |
+| All at once: the note put down after the last movement | about 1.6 s | 0.01 s |
+| One about every 2 ms, over 0.56 s: redraws | | 91 |
+| One about every 2 ms: the note put down after the last movement | | 0.003 s |
+
+New in `window.h`: `WindowEvents::redrawn`, told each time the window has been redrawn after it opened. The tests count with it.
+
+Tests: in `test_window`, 480 movements of a dragged note that are waiting when the window opens are one redraw and leave the note where the last one put it; a click that comes after a redraw gets a redraw of its own; movements that change nothing get none. The first fails without the fix. All twelve CTest programs pass, and the `xvfb-run` command in `README.md` adds and drags its note as before.
+
+Not measured: a real screen. Copying the picture into the window is most of a redraw here, and that part depends on the screen.
+
+### Builds are optimised unless asked otherwise
+
+Rendering felt slow on long tunes. `CMakeLists.txt` named no build type, so `cmake -S . -B build -G Ninja` gave the compiler no optimisation flag at all.
+
+Changed:
+
+- With no build type given, `CMakeLists.txt` now picks `Release` (`-O3 -DNDEBUG`). A `build/` folder made before the change switches over the next time it is configured.
+- `-DCMAKE_BUILD_TYPE=Debug` still gives a build with no optimisation, for a debugger.
+
+Measured, on a tune made for it: 64 bars at 48 beats per minute, 4608 notes, about 15 voices sounding throughout, both filters, resonance, a delay and a reverb, 327.8 s of sound. `tools/big_tune.py` writes it, the same every time, so it can be measured again; `README.md` has the commands. It needs Python 3, which is on this machine but not in `LIBRARIES.md`.
+
+| | Before | After |
+|---|---|---|
+| `render` of that tune | 19 s | 3.8 s |
+| `ctest --test-dir build` | 31 s | 6.3 s |
+
+Before, 17.4 s of the 19 were spent making the samples and 1.5 s writing the file. No source file changed.
+
+Checked:
+
+- The WAV files are the same bytes as before, by checksum: the six tunes in `tunes/`, the big tune, and five test tones of each of the four waves, 27 files.
+- A rebuild gives no compiler warnings and all twelve CTest programs pass.
+
 ### End of the day: bug round
 
 No new features: minisynth was used on real tunes and what was off was looked into. Four reports, of which two were bugs and are fixed. The two entries below this one have the detail of the fixes.

@@ -337,6 +337,77 @@ void test_a_right_click_on_a_note_deletes_it() {
     if (deleted.size() == 1) CHECK(is_note(deleted[0].first, 96, 96, 64) && deleted[0].second == 1);
 }
 
+// What the window is told to do each time it says it has been redrawn.
+int redrawn = 0;
+std::vector<SDL_Event> after_redraw;  // pushed after that many redraws, one each
+
+WindowEvents redraw_listener() {
+    WindowEvents events = listener();
+    events.redrawn = [] {
+        if (static_cast<std::size_t>(redrawn) < after_redraw.size()) push(after_redraw[redrawn]);
+        ++redrawn;
+    };
+    return events;
+}
+
+void test_movements_that_are_waiting_are_redrawn_once() {
+    SDL_Event quit{};
+    quit.type = SDL_QUIT;
+
+    // The C4 of two_notes() dragged up a row at a time, 12 rows and back
+    // down, over and over: 480 movements that each change the note, all
+    // waiting when the window opens. They are one redraw, after which the
+    // window is closed.
+    moved.clear();
+    redrawn = 0;
+    after_redraw = {quit};
+    push_press(100, 350);
+    for (int k = 1; k <= 480; ++k) {
+        const int rows_up = k % 24 < 12 ? k % 24 : 24 - k % 24;
+        push_motion(100, 350 - 20 * rows_up);
+    }
+    push_motion(100, 310);
+    push_release(100, 310);
+    std::string error;
+    CHECK(show_tune(two_notes(), "test", redraw_listener(), error));
+    CHECK(redrawn == 1);
+    // The note is where the last movement left it.
+    CHECK(moved.size() == 1);
+    if (moved.size() == 1) CHECK(is_note(moved[0].first, 0, 96, 60) && is_note(moved[0].second, 0, 96, 62));
+    SDL_FlushEvents(SDL_FIRSTEVENT, SDL_LASTEVENT);
+
+    // What comes after a redraw is redrawn in its turn: a click that adds
+    // a note once the first click has been drawn, and then the close.
+    added.clear();
+    redrawn = 0;
+    SDL_Event press{};
+    press.type = SDL_MOUSEBUTTONDOWN;
+    press.button.button = SDL_BUTTON_LEFT;
+    press.button.state = SDL_PRESSED;
+    press.button.x = 700;
+    press.button.y = 500;
+    after_redraw = {press, quit};
+    push_click(300, 100);
+    CHECK(show_tune(two_notes(), "test", redraw_listener(), error));
+    CHECK(redrawn == 2);
+    CHECK(added.size() == 2);
+    SDL_FlushEvents(SDL_FIRSTEVENT, SDL_LASTEVENT);
+
+    // Movements that change nothing are not redrawn: the mouse moving with
+    // no button held, and a note dragged about inside its own sixteenth
+    // and row.
+    redrawn = 0;
+    after_redraw = {};
+    push_motion(500, 100, 0);
+    push_press(100, 350);
+    push_motion(105, 345);
+    push_motion(100, 355);
+    push_release(100, 350);
+    push(quit);
+    CHECK(show_tune(two_notes(), "test", redraw_listener(), error));
+    CHECK(redrawn == 0);
+}
+
 void test_says_why_when_no_window_can_be_opened() {
     CHECK(setenv("SDL_VIDEODRIVER", "no-such-driver", 1) == 0);
     std::string error;
@@ -390,6 +461,7 @@ int main() {
     test_dragging_a_note_moves_it();
     test_dragging_the_right_edge_of_a_note_stretches_it();
     test_a_right_click_on_a_note_deletes_it();
+    test_movements_that_are_waiting_are_redrawn_once();
     test_says_why_when_no_window_can_be_opened();
     test_refuses_a_window_nobody_can_see();
 
