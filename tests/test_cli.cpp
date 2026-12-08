@@ -1046,10 +1046,21 @@ void test_render_warns_when_a_chord_is_clipped(const std::string& path, const st
     // A note that begins under the release of another can clip too: the
     // first is still near 0.8 when the second reaches 0.8.
     write_text(tune_path, "minisynth 1\ntempo 120\nbars 1\ninstrument\n  osc1_wave square\n"
-                          "  amp_release 0.5\n  note 0 96 A4 0.8\n  note 96 96 A4 0.8\nend\n");
+                          "  amp_release 0.5\n  note 0 96 A4 0.8\n  note 96 96 E5 0.8\nend\n");
     r = run({"render", tune_path, path});
     CHECK(r.code == 0);
     CHECK(r.err.find("minisynth: warning: the notes add up to 1.59") == 0);
+
+    // Not under the release of the same note: the repeat stops it, and the
+    // two are no taller than one.
+    write_text(tune_path, "minisynth 1\ntempo 120\nbars 1\ninstrument\n  osc1_wave square\n"
+                          "  amp_release 0.5\n  note 0 96 A4 0.8\n  note 96 96 A4 0.8\nend\n");
+    r = run({"render", tune_path, path});
+    CHECK(r.code == 0);
+    CHECK(r.err.empty());
+    const std::vector<int> repeated = samples_in(read_file(path));
+    CHECK(!repeated.empty() && *std::max_element(repeated.begin(), repeated.end()) == 26214);
+    CHECK(!repeated.empty() && *std::min_element(repeated.begin(), repeated.end()) == -26214);
     std::filesystem::remove(tune_path);
 }
 
@@ -1491,6 +1502,26 @@ void test_render_the_example_bass(const std::string& path) {
     CHECK(highest < 0.9 * 32767.0 && lowest > -0.9 * 32767.0);
 }
 
+// A tune saved by an editor that begins the file with a UTF-8 byte-order
+// mark and ends its lines the Windows way plays like the same tune without.
+void test_render_reads_a_tune_with_a_byte_order_mark(const std::string& path, const std::string& other_path,
+                                                     const std::string& tune_path) {
+    const std::string plain = "minisynth 1\ntempo 125\nbars 1\n\ninstrument\n  osc1_wave saw\n"
+                              "  note 0 96 A3 0.5\n  note 96 96 C#4 0.5\nend\n";
+    std::string windows = "\xEF\xBB\xBF";
+    for (char c : plain) windows += c == '\n' ? std::string("\r\n") : std::string(1, c);
+
+    write_text(tune_path, plain);
+    CHECK(run({"render", tune_path, other_path}).code == 0);
+    write_text(tune_path, windows);
+    const Run r = run({"render", tune_path, path});
+    CHECK(r.code == 0);
+    CHECK(r.err.empty());
+    CHECK(r.out.find("wrote " + path + ": 2 notes, 1 bar at 125 beats per minute") == 0);
+    CHECK(!read_file(path).empty() && read_file(path) == read_file(other_path));
+    std::filesystem::remove(tune_path);
+}
+
 void test_render_refuses_a_bad_tune_and_writes_nothing(const std::string& path,
                                                        const std::string& tune_path,
                                                        const std::string& dir) {
@@ -1792,6 +1823,7 @@ int main() {
     test_render_with_a_reverb(path, other_path, tune_path);
     test_render_the_example_room(path);
     test_render_the_example_bass(path);
+    test_render_reads_a_tune_with_a_byte_order_mark(path, other_path, tune_path);
     std::filesystem::remove(path);
     test_render_refuses_a_bad_tune_and_writes_nothing(path, tune_path, dir);
     test_open_shows_the_tune_in_a_window(tune_path);

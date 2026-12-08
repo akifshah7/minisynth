@@ -68,7 +68,8 @@ bool runs_past_loop(const Tune& tune, const TuneNote& note);
 
 // Reads the text of a tune file, in the format DESIGN.md describes. On
 // failure returns false, leaves `tune` alone and puts the reason in `error`,
-// beginning with "line <n>: " when it lies in one line.
+// beginning with "line <n>: " when it lies in one line. A UTF-8 byte-order
+// mark at the very start of the text is skipped.
 //
 // Not everything in the format is built yet: the 12 knobs other than
 // osc1_wave, highpass, cutoff, resonance, amp_attack and amp_release are

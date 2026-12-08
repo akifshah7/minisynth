@@ -169,6 +169,52 @@ void test_release_happens_once() {
     CHECK(abrupt.next() == 0.0);
 }
 
+// With a release of 0.1 seconds, 4800 samples, and a stop of 5 ms, 240.
+void test_stop_is_a_straight_fall_from_the_level_reached() {
+    // Partway through the release: after 1200 samples of it the level is
+    // three quarters, and the stop falls from there.
+    Envelope releasing(0.001, 0.1, 48000);
+    for (int n = 0; n < 100; ++n) releasing.next();
+    releasing.release();
+    for (int n = 0; n < 1200; ++n) releasing.next();
+    releasing.stop(0.005);
+    double worst = 0.0;
+    for (int n = 0; n < 240; ++n) {
+        worst = std::max(worst, std::fabs(releasing.next() - 0.75 * (1.0 - n / 240.0)));
+    }
+    CHECK(worst < 1e-12);
+    for (int n = 0; n < 5000; ++n) CHECK(releasing.next() == 0.0);
+
+    // On the sample the release starts, and while the note is held: from 1.
+    Envelope just_released(0.001, 0.1, 48000);
+    for (int n = 0; n < 100; ++n) just_released.next();
+    just_released.release();
+    just_released.stop(0.005);
+    CHECK(just_released.next() == 1.0);
+    CHECK(std::fabs(just_released.next() - 239.0 / 240.0) < 1e-12);
+
+    Envelope held(0.001, 0.1, 48000);
+    for (int n = 0; n < 100; ++n) held.next();
+    held.stop(0.005);
+    CHECK(held.next() == 1.0);
+    for (int n = 1; n < 120; ++n) held.next();
+    CHECK(std::fabs(held.next() - 0.5) < 1e-12);
+    // A release after it does not start the fall again.
+    held.release();
+    CHECK(std::fabs(held.next() - 119.0 / 240.0) < 1e-12);
+    for (int n = 122; n < 240; ++n) held.next();
+    CHECK(held.next() == 0.0);
+
+    // Partway up the attack: from the level the climb has reached.
+    Envelope climbing(0.1, 0.1, 48000);
+    for (int n = 0; n < 1200; ++n) climbing.next();
+    climbing.stop(0.001);  // 48 samples
+    CHECK(std::fabs(climbing.next() - 0.25) < 1e-12);
+    for (int n = 1; n < 47; ++n) climbing.next();
+    CHECK(std::fabs(climbing.next() - 0.25 / 48.0) < 1e-12);
+    CHECK(climbing.next() == 0.0);
+}
+
 void test_same_levels_every_time() {
     CHECK(levels(0.05, 48000, 4000) == levels(0.05, 48000, 4000));
     CHECK(released_levels(0.05, 0.02, 48000, 3000, 5000) == released_levels(0.05, 0.02, 48000, 3000, 5000));
@@ -185,6 +231,7 @@ int main() {
     test_release_time_sets_how_long_the_fall_takes();
     test_release_that_ends_between_two_samples();
     test_release_happens_once();
+    test_stop_is_a_straight_fall_from_the_level_reached();
     test_same_levels_every_time();
     return check_result();
 }

@@ -3,7 +3,8 @@ tempo 100
 bars 2
 
 # Four chords, two beats each, over a bass line. Each chord fades out over
-# 0.3 seconds while the next begins. The four notes of a chord have
+# 0.3 seconds while the next begins, all but the C4 of the first: the second
+# chord plays it again, which stops it. The four notes of a chord have
 # velocities that add up to 0.48, so two chords together stay under full
 # scale.
 instrument

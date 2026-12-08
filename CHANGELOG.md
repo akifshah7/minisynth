@@ -1,5 +1,112 @@
 # Changelog
 
+## 2026-12-08
+
+### End of the day: bug round
+
+No new features: minisynth was used on real tunes and what was off was looked into. Four reports, of which two were bugs and are fixed. The two entries below this one have the detail of the fixes.
+
+| Report | What it was | Outcome |
+|---|---|---|
+| A sharp jump where the same note starts a second time | The first note rang on in its release under the second, exactly in step with it, and the two clipped | Fixed: a repeated note stops the release of the one before |
+| A 4 bar tune at 125 beats per minute is 7.98 s long, not 7.68 | The 0.3 s release of the last note after the loop, as designed. Every note starts on its beat | Nothing changed; `render` is left as it is |
+| A tune typed in another editor is refused on line 1 | A UTF-8 byte-order mark before `minisynth 1`, not the Windows line endings | Fixed: the reader skips the mark |
+| A render stops dead while the echoes of a delay are still going | Not reproduced in about 1300 renders with feedbacks up to 0.9: every one ends in silence. The file came from an old build | Nothing changed |
+
+Where things stand:
+
+- A rebuild from nothing gives no compiler warnings and all twelve CTest programs pass, twice over. Nothing was failing at the end of the day.
+- The commands in `README.md` run, the one that clicks and drags under `xvfb-run` included.
+- The work is in the folder and not committed.
+- Of the six example tunes only `tunes/chords.txt` sounds different, for 0.3 seconds, where its second chord repeats the C4 of the first. The other five write the same bytes as at the last commit.
+
+Decided:
+
+- A note still held when the same pitch starts again is left alone, so notes written to overlap on purpose stay as written. Only a release is stopped.
+- `render` keeps the release tail after the loop.
+
+Changed in the design, and now in `DESIGN.md`:
+
+- A repeated note stops the one before, under the fixed choices of the patch and as a measured check.
+- A byte-order mark before the format line is skipped. It and Windows line endings will not be written back when the program saves.
+
+New in `FEATURES.md`:
+
+- Ticked, with their checks: the repeated note, and the byte-order mark.
+- Under "To decide":
+  - How fast a stopped note falls silent. With a slow attack there is a dip between the two notes.
+  - Whether a stopped note hands its voice to the note that stops it. It keeps it for 5 ms, so with all 16 voices sounding a repeat is refused.
+  - What the reader says about a UTF-16 file or one with old Mac line endings. Both get the same message about line 1, which does not say what is wrong.
+  - Whether anything but the line `render` prints tells the loop apart from what rings out after it. `info` knows only the file.
+  - Whether `minisynth` says which build it is.
+- The line on how long echoes are played now has what was measured: tunes up to 4.6 times full scale end at 0, and one made 3179 times full scale on purpose ends at 325 of 32767.
+
+### Bug round: a tune file that begins with a byte-order mark
+
+A tune typed in another editor was refused with `line 1: a tune file begins with the line "minisynth 1"`, though its first line was exactly that.
+
+What was wrong:
+
+- The editor had saved the file as UTF-8 with a byte-order mark: the three bytes `ef bb bf` before the first letter, which no editor shows. The reader took them as part of the first word.
+- The Windows line endings of the same file were not the cause. They were already read, and a tune with them renders to the same bytes.
+
+Fixed:
+
+- The reader skips a UTF-8 byte-order mark at the very start of a tune file. `render` and `open` both read through it.
+- Only one, and only there: a second one, one after a space or one on a later line is refused as before.
+- Lines are counted as without it, so errors name the same lines.
+
+Tests: byte-order mark checks in `test_tune`, and in `test_cli` a tune with the mark and Windows line endings that renders to the same WAV bytes as the tune without. They fail without the fix.
+
+Known limits, listed in `FEATURES.md` under "To decide":
+
+- A UTF-16 file, which Windows editors call "Unicode", and a file with old Mac line endings are still refused with the same message about line 1, which does not say what is wrong.
+- The mark is not written back: the program does not write tune files yet, and `DESIGN.md` now says it will not keep the mark or Windows line endings when it does.
+
+### Bug round: a repeated note stops the one before
+
+The first bug from using minisynth on real tunes. The same note twice in a row, A3 for a beat and A3 again on the next, came out up to twice as tall as one note and clipped.
+
+What was wrong:
+
+- The first A3 rang on in its 0.3 second release under the second, and the two were added up like any notes that sound together.
+- Every oscillator starts at the same point in its cycle, and a beat of A3 at 120 beats per minute is exactly 110 cycles. So the two were exactly in step and added to twice the height within the 5 ms attack.
+- At a velocity of 0.8 the tune reached 1.56 of full scale and 2235 samples were clipped, from 2 ms after the second note began. The drop of the saw became a single step from one end of the range to the other.
+- There was no jump on the sample the second note starts on, before or after the fix.
+
+Fixed:
+
+- A note that starts while an earlier note of the same pitch is in its release now stops it, as a tracker would. The earlier one falls silent in a straight line from the level it has reached, over the attack time or 5 ms, whichever is shorter.
+- The new note climbs no faster than the old one falls, so the two are never louder than one note.
+- Only a release is stopped. A note that is still held when the same pitch starts again sounds on, and so does the same note written twice on one tick.
+- A release that would be over as soon as the stop would be is left to finish.
+- A stopped note gives its voice up once it is silent, so 17 repeats in a row with long releases can be played where the 17th was refused.
+- `Envelope::stop` in `src/envelope.cpp` is the fall; `sounding` in `src/render.cpp` works out which notes are stopped and where.
+
+Measured, for the two A3s at 0.8 with the default saw, attack and release:
+
+| | Before | After |
+|---|---|---|
+| Peak | 1.56 of full scale, clipped | 0.79, no warning |
+| Largest step in the 62 ms after the second note starts | 65534 | 38971, as in the first note |
+| The first note is silent | 14400 samples after the second starts | 240 samples after |
+
+The tests check the same for all four waves, in step at 120 beats per minute and out of step at 97.
+
+Changed in the example tunes:
+
+- `tunes/chords.txt` sounds different for 0.3 seconds: its second chord repeats the C4 of the first, which is now stopped there. Its peak is unchanged at 0.56. Its comment says so.
+- The other five tunes write the same bytes as before.
+
+Tests: repeated note checks in `test_tune`, stop checks in `test_envelope`, and in `test_cli` a repeated note in a file with no clipping warning. The check there that a note under the release of another can clip now uses two pitches. All twelve CTest programs pass after a rebuild from nothing with no compiler warnings.
+
+Decided: a note that is still held is left alone, so notes written to overlap on purpose stay as written. One that starts a tick before an earlier one of the same pitch ends therefore does not stop it, and the earlier release then rings under it as before.
+
+Known limits, listed in `FEATURES.md` under "To decide":
+
+- With a slow attack there is a dip between the two notes: the old one is gone in 5 ms and the new one is still climbing.
+- A stopped note keeps its voice for the 5 ms it takes to fall silent, so with all 16 voices sounding a repeat is still refused as the 17th.
+
 ## 2026-12-07
 
 ### End of the day: filters and effects

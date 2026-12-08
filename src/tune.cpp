@@ -67,7 +67,11 @@ std::string number_text(double value) {
 class Reader {
 public:
     bool parse(const std::string& text, Tune& tune, std::string& error) {
-        std::istringstream stream(text);
+        // Some editors, most of them on Windows, begin a UTF-8 file with a
+        // byte-order mark: three bytes that no editor shows, and that would
+        // otherwise be read as part of the first word.
+        const std::string mark = "\xEF\xBB\xBF";
+        std::istringstream stream(text.compare(0, mark.size(), mark) == 0 ? text.substr(mark.size()) : text);
         std::string line;
         while (std::getline(stream, line)) {
             ++line_;

@@ -31,10 +31,12 @@ What minisynth is meant to do, ticked when it is built and tested. The reasoning
 - [x] WAV writer, 16-bit mono
 - [x] WAV reader for 16-bit mono files, skipping chunks it does not need and refusing anything else with a reason, a folder included
 - [x] Tune file reader for the tempo, the bars, `osc1_wave`, `highpass`, `cutoff`, `resonance`, `amp_attack`, `amp_release` and the notes, with errors that name the line
+- [x] Tune file reader: a UTF-8 byte-order mark at the very start of the file is skipped, so a tune saved by an editor that adds one is read like any other; Windows line endings are read as well
 - [ ] Tune file reader: the other 12 knobs; they are refused for now, with the line
 - [ ] Tune file writer; load-then-save gives the same bytes
 - [x] `minisynth render <tune.txt> <file.wav>`: a tune played into a WAV file, once through the loop, with no window
 - [x] Notes that sound together in a tune are added up: chords, and notes that start while others sound; up to 16 at once, counting each until its release is over, and a 17th is refused with its line
+- [x] A note that starts in the release of an earlier note of the same pitch stops it: the earlier one falls silent in a straight line over the attack time or 5 ms, whichever is shorter, instead of ringing on under the new one, so a repeated note is no taller than one; its voice is free once it is silent
 - [x] `render` warns when notes add up past full scale and the WAV file is clipped
 - [ ] A clipping warning that says what made the tune too tall: it says "the notes add up to" also when one note alone is clipped, names the resonance, the delay and the reverb whenever the tune has them, whichever it was, and never names the high-pass
 - [x] `amp_release` in a tune: each note holds to the end of its length and then falls to silence in a straight line over that time, in place of the fixed 5 ms fade
@@ -98,12 +100,14 @@ Not in the original design. Built first, to have a sound in a file and a way to 
 - [x] Routine that finds the strongest frequency in a block of samples, with a hand-written FFT
 - [x] Routine that measures how long a sound takes to fall by a number of dB from a given sample on
 - [x] Test-tone checks for each wave command: pitch, loudness, length, sample rate, shape between the fades, no click at either end
-- [x] Envelope checks: the attack climbs in equal steps, reaches 1 when its time is up and stays there; in a file, the loudness of each wave measured in short stretches follows it; the release falls in equal steps from the level reached, also from partway up the attack, is at 0 when its time is up and stays there
+- [x] Envelope checks: the attack climbs in equal steps, reaches 1 when its time is up and stays there; in a file, the loudness of each wave measured in short stretches follows it; the release falls in equal steps from the level reached, also from partway up the attack, is at 0 when its time is up and stays there; a stop falls in equal steps over its own time from the level reached, held, releasing or climbing
 - [x] Note name checks: every name from `C0` to `B9`, what is refused, and the pitch of each note
 - [x] Oscillator checks for all four waves: pitch, starting point, shape, overtones, false tones of a high square, saw and triangle against plain ones, pitches at the extremes
 - [x] Tune reader checks: what is read from a good file, and each kind of bad line refused with its line number
+- [x] Byte-order mark checks: a tune with one at the start, with and without Windows line endings, read as the same tune without, with the same line numbers in errors; in a file, the same WAV bytes; two of them, one after a space, one on a later line and part of one still refused
 - [x] Tune render checks: every note at its pitch in its place, silence between notes, velocity, the attack on every note, no click where notes meet or end, the length of the loop at several tempos, and a one-note tune equal to the test tone sample for sample for the length of the note
 - [x] Chord checks: every note of a chord at its own level and no other pitch, notes together equal to each alone added up sample for sample, the same sound whatever the order in the file, a chord in a file against its test tones added up, the 16-note limit, the clipping warning
+- [x] Repeated note checks: the same note twice in a row is the first alone up to the repeat, the second alone from 5 ms after it and the first falling along a straight line between, for all four waves, in step and out of step, and through the filters; four in a row no taller than one at attacks of 1, 5 and 200 ms; no click where the first stops; which note is stopped, by which repeat and for how long; what is not: another pitch, a note still held, a release as short as the stop; 17 repeats in a row playable; in a file, no clipping warning
 - [x] Release checks: every sample of a note against the wave times attack, hold and release worked out by hand, for all four waves; the level along the release read off a square; a release in a file against the test tone turned down along a straight line; the length of the file when the last release runs past the loop; a voice kept until the release is over
 - [x] Loop end checks: a note written past the end of the loop equal to one written to end with it, sample for sample; held to the end of the loop and released after it; a cut note in a file against the test tone of the part that fits
 - [x] Filter checks, on the filter alone: a sine under the cutoff passes at its level, one at the cutoff is 3 dB down, at 20 Hz, at 18000 Hz and between, and each octave over it is 12 dB further down; the overtones of a saw likewise; silence stays silent; a level switched on is settled on after a swing of 4.3% past it; twice the wave in is twice the wave out; how far a filtered wave swings past its height
@@ -184,10 +188,16 @@ Not in the original design. Built first, to have a sound in a file and a way to 
 - [ ] What an oscillator does when osc 2's pitch offset takes a high note to half the sample rate or past it; the oscillator needs its pitch below that
 - [ ] The range of notes the piano roll and the tune file allow; the note-name reader takes `C0` to `B9`
 - [x] WAV sample format: 16-bit mono for now
-- [x] A render lets the last release tail ring out, so the file can be longer than the loop
+- [x] A render lets the last release tail ring out, so the file can be longer than the loop; asked about again in the bug round, when a 4 bar tune at 125 beats per minute came out 7.98 s long for a loop of 7.68 s, and kept
+- [ ] Whether anything but the line `render` prints tells the loop apart from what rings out after it; `info` knows only the file, so its length reads as if the tune ran long
+- [ ] Whether `minisynth` says which build it is; it does not, and a report of echoes stopping dead in a render turned out to come from an old build
 - [x] A tick goes to its nearest sample
 - [x] A note written past the end of the loop is cut off there; one that starts at or after the end is refused
 - [ ] Whether the same note written twice is two notes; it is for now, and twice as loud
+- [x] A note that is still held when the same pitch starts again is not stopped: notes written to overlap on purpose stay as written. Both sound, and when the earlier one ends its release rings under the later one. Only a note already in its release is stopped
+- [ ] How fast a stopped note falls silent; over the attack time or 5 ms, whichever is shorter, for now, so with a slow attack there is a dip between the two
+- [ ] Whether a stopped note should hand its voice to the note that stops it; it keeps it for the 5 ms it takes to fall silent for now, so with all 16 voices sounding a repeat is refused as the 17th
+- [ ] What the reader does with a file that is not UTF-8 or plain text, such as UTF-16, which Windows editors call "Unicode"; it is refused for now with `line 1: a tune file begins with the line "minisynth 1"`, which does not say what is wrong, and so is a file with old Mac line endings
 - [ ] What the reader does with a note length too large to be a number of ticks; it is read as a billion ticks for now, which a save would not write back as it was
 - [ ] What becomes of a release that runs past the end of the loop in loop playback, and of the echoes of a delay and the tail of a reverb; in a render they follow the loop
 - [x] The time of the delay is in seconds, like the envelope times, so it does not follow the tempo: an eighth at 120 beats per minute is written 0.25
@@ -198,7 +208,7 @@ Not in the original design. Built first, to have a sound in a file and a way to 
 - [ ] Whether the delay comes before the reverb; it does for now, so echoes ring, and the reverb is not echoed
 - [ ] The ranges of the delay; a time of 0.001 to 2 seconds and a feedback of 0 to 0.9 for now, which at their highest give 254 seconds of echoes after the last note
 - [ ] Whether the delay gets a level of its own; for now the first echo is at the feedback times the level of the sound, so quiet echoes are also few and many echoes are also loud
-- [ ] How long the echoes are played in a render; for now until those left, added up, are under half a step of a 16-bit file for a sound at full scale
+- [ ] How long the echoes are played in a render; for now until those left, added up, are under half a step of a 16-bit file for a sound at full scale. Tunes up to 4.6 times full scale still end at 0; one made 3179 times full scale on purpose, 16 squares at full resonance with the delay tuned to them, ends at 325 of 32767
 - [ ] Where the delay and the reverb sit against the master level; there is none yet, so nothing comes after them
 - [ ] Command-line options for rendering a tune; the wave commands take plain values in a fixed order, and `--attack`, and `render` takes the tune file and the WAV file and no options, for now
 - [ ] Number of undo steps

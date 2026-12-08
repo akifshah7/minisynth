@@ -28,12 +28,21 @@ public:
     // second call does nothing.
     void release();
 
-private:
-    double held_level() const;
+    // The note is stopped short. The next value is the level it has reached,
+    // held or partway through its release, and from there it falls in a
+    // straight line to 0 over `seconds` and stays there. A release() after
+    // it does nothing.
+    void stop(double seconds);
 
+private:
+    double level() const;
+    void fall(double samples);
+
+    int sample_rate_;
     double attack_samples_;
     double release_samples_;
-    double position_ = 0.0;  // samples since the start, or since release()
-    bool released_ = false;
-    double released_from_ = 0.0;  // the level at release()
+    double position_ = 0.0;  // samples since the start, or since the fall began
+    bool falling_ = false;
+    double falling_from_ = 0.0;  // the level where the fall began
+    double fall_samples_ = 0.0;  // how long the fall takes
 };

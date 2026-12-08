@@ -85,6 +85,7 @@ Two oscillators per voice, mixed, through a high-pass filter and then a low-pass
 - **Filter**: one 12 dB per octave low-pass, of a kind that stays stable when the cutoff moves fast.
 - **High-pass**: 12 dB per octave as well, before the low-pass, with no resonance and no envelope.
 - **Velocity** scales loudness only.
+- **A repeated note stops the one before.** A note that starts while an earlier note of the same pitch is in its release stops it, as a tracker would: the earlier one falls silent in a straight line over the attack time or 5 ms, whichever is shorter, instead of ringing on under the new one. The new note climbs no faster than the old one falls, so the two are never louder than one. A note that is still held when the same pitch starts again is not stopped.
 - **Saw and square are band-limited** at their edges (polyBLEP or similar), so high notes do not produce false tones. The triangle's corners get the matching treatment.
 - **No randomness.** Oscillators always start at the same point in their cycle. The same song renders to the same samples every time.
 - **16 voices.** When they run out, a new note takes a voice by one fixed rule.
@@ -136,7 +137,7 @@ end
 
 ### Meaning
 
-- **`minisynth 1`** is the format version and must be the first line.
+- **`minisynth 1`** is the format version and must be the first line. A UTF-8 byte-order mark before it, which editors on Windows often put at the start of a file, is skipped.
 - **`tempo`** is in beats per minute. **`bars`** is the loop length. Bars are 4/4.
 - **`delay <seconds> <feedback>`** gives the tune echoes, and may be left out for none. The first value is the time from a sound to its echo and from each echo to the next, 0.001 to 2 seconds. The second is the feedback, 0 to 0.9: the level of the first echo against the sound, and of each echo against the one before.
 - **`reverb <seconds>`** gives the tune a reverb, and may be left out for none. The value is how long it rings, 0.2 to 10 seconds: the time its tail takes to fall by 60 dB after a sound has stopped.
@@ -155,7 +156,7 @@ end
 - A note must start before the end of the loop; the reader rejects one that does not. A note written to last beyond the end of the loop is cut off there: it sounds as if it had been written to end with the loop. Release tails still ring past the loop point during playback.
 - A line whose first non-space character is `#` is a comment. Comments are whole-line only, because `#` also appears in note names. The program does not keep comments when it saves.
 - Notes are written sorted by start, then pitch.
-- Loading a file and saving it again gives the same bytes.
+- Loading a file and saving it again gives the same bytes, for a file the program wrote. A byte-order mark and Windows line endings are read but not written back.
 
 ## Testing
 
@@ -178,7 +179,8 @@ There is no sound card and no test library. The sound is checked by measuring sa
 | Delay | A single short note comes back one delay time later, again and again, each echo at the feedback times the level of the one before; echoes add to whatever they land on |
 | Reverb | The tail of a single short note takes the reverb time to fall by 60 dB, give or take a tenth, and falls evenly on the way; the note itself is untouched until the tail begins |
 | Band-limiting | A high saw note has little energy where false tones would land, and clearly less than a naive saw |
-| Clicks | No large jump between neighbouring samples at note end or when a voice is taken |
+| Clicks | No large jump between neighbouring samples at note end, when a voice is taken or when a repeated note stops the one before |
+| Repeated notes | The same note twice in a row is no taller than one; the first is gone 5 ms after the second starts, and from there the sound is the second alone |
 | Polyphony | A chord contains all its fundamentals; the 17th note takes the voice the rule says |
 | Headroom | 16 voices at full velocity stay inside the output range |
 | Robustness | No invalid numbers with every knob at its extremes |
