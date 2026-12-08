@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <iomanip>
 #include <ostream>
 #include <sstream>
@@ -89,11 +90,12 @@ int usage(std::ostream& err) {
         << "           --attack makes the start climb in a straight line over that time, "
         << kMinAttackSeconds << " to " << kMaxAttackSeconds << " seconds, in place of the fade in\n"
         << "       minisynth render <tune.txt> <file.wav>\n"
-        << "           plays a tune file once through into a WAV file\n"
+        << "           plays a tune file once through into a WAV file, all its instruments together\n"
         << "       minisynth open <tune.txt>\n"
-        << "           shows the notes of a tune file as a piano roll in a window; a click on the grid adds\n"
-        << "           a note, dragging a note moves it, dragging its right edge stretches it and a right\n"
-        << "           click on it deletes it, which is printed and not saved\n"
+        << "           shows the notes of a tune file as a piano roll in a window, those of its first instrument\n"
+        << "           if it has more than one; a click on the grid adds a note, dragging a note moves it,\n"
+        << "           dragging its right edge stretches it and a right click on it deletes it, which is printed\n"
+        << "           and not saved\n"
         << "       minisynth info <file.wav>\n"
         << "           prints the length, peak and strongest pitch of a WAV file\n";
     return 2;
@@ -227,10 +229,19 @@ int run_render(const std::vector<std::string>& args, std::ostream& out, std::ost
         err << "minisynth: could not write " << path << "\n";
         return 1;
     }
-    const auto cut = std::count_if(tune.notes.begin(), tune.notes.end(), [&tune](const TuneNote& note) {
-        return runs_past_loop(tune, note);
-    });
-    out << "wrote " << path << ": " << tune.notes.size() << (tune.notes.size() == 1 ? " note, " : " notes, ");
+    std::size_t notes = 0;
+    std::ptrdiff_t cut = 0;
+    bool resonant = false;
+    for (const Instrument& instrument : tune.instruments) {
+        notes += instrument.notes.size();
+        cut += std::count_if(instrument.notes.begin(), instrument.notes.end(), [&tune](const TuneNote& note) {
+            return runs_past_loop(tune, note);
+        });
+        resonant = resonant || instrument.resonance > 0.0;
+    }
+    out << "wrote " << path << ": " << notes << (notes == 1 ? " note" : " notes");
+    if (tune.instruments.size() > 1) out << " in " << tune.instruments.size() << " instruments";
+    out << ", ";
     if (cut > 0) out << cut << " cut off at the end of the loop, ";
     out << tune.bars << (tune.bars == 1 ? " bar at " : " bars at ") << tune.tempo
         << " beats per minute, " << static_cast<double>(samples.size()) / kEngineSampleRate << " s";
@@ -258,7 +269,7 @@ int run_render(const std::vector<std::string>& args, std::ostream& out, std::ost
             << clipped << (clipped == 1 ? " sample was" : " samples were")
             << " clipped; lower the velocities of the notes that sound together"
             // Resonance makes a note taller than its velocity on its own.
-            << (tune.resonance > 0.0 ? ", or the resonance" : "")
+            << (resonant ? ", or the resonance" : "")
             // Echoes add to whatever sounds when they land.
             << (tune.delay && tune.delay->feedback > 0.0 ? ", or the feedback of the delay" : "")
             // And so does the tail of a reverb, the more the longer it is.
@@ -283,11 +294,16 @@ int run_open(const std::vector<std::string>& args, std::ostream& out, std::ostre
         return 1;
     }
 
+    // The window shows the notes of the first instrument only.
+    const std::size_t notes = tune.instruments.front().notes.size();
     // Each line is flushed, to be read while the window is open.
     WindowEvents events;
     events.opened = [&] {
-        out << "showing " << tune_path << ": " << tune.notes.size()
-            << (tune.notes.size() == 1 ? " note, " : " notes, ") << tune.bars
+        out << "showing " << tune_path << ": ";
+        if (tune.instruments.size() > 1) {
+            out << "the first of its " << tune.instruments.size() << " instruments, ";
+        }
+        out << notes << (notes == 1 ? " note, " : " notes, ") << tune.bars
             << (tune.bars == 1 ? " bar at " : " bars at ") << tune.tempo
             << " beats per minute; click on the grid to add a note, drag a note to move it or its right edge"
                " to stretch it, right-click a note to delete it, close the window or press Escape to quit"

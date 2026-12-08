@@ -2,6 +2,258 @@
 
 ## 2026-12-08
 
+### End of the day: instruments and the engine
+
+Where things stand after the work that came after the end-of-day summary for speed further down. The three entries below this one, newest first, have the detail.
+
+| Built | What it is | Where it is used |
+|---|---|---|
+| More than one instrument in a tune | Any number of `instrument` … `end` blocks in a tune file, each with its own knobs, notes and 16 voices. They are added up, and the delay and the reverb take the sum | `render`. `open` shows the notes of the first instrument only |
+| An engine that makes a tune one block at a time | `Engine` in `src/engine.h`: each call makes the samples that follow those of the call before. The samples are the same, bit for bit, whatever the size of the blocks | `render`, which asks for the whole tune as one block |
+| The engine plays round and round | Each pass of the loop begins on the sample the one before ends on, and releases, echoes and the reverb ring on over the start of the next | Nothing yet but the tests. It is for live playback |
+
+Where things stand:
+
+- A rebuild from nothing gives no compiler warnings and all thirteen CTest programs pass, twice over: `wav`, `measure`, `delay`, `envelope`, `filter`, `note`, `oscillator`, `reverb`, `tune`, `engine`, `roll`, `window` and `cli`. They pass in a build with `-DCMAKE_BUILD_TYPE=Debug` as well. Nothing was failing at the end of the day, so nothing was fixed.
+- The commands in `README.md` run, the one that clicks and drags under `xvfb-run` included, and its screenshot shows the roll with the note that was added and dragged.
+- Against a build of the last commit, made for the comparison: the six tunes that were in `tunes/` then and the big tune write the same WAV bytes and `render` prints the same lines for them, and 20 test tones, five of each wave, are the same bytes. That build refuses `tunes/duet.txt`: `line 37: there is already an instrument on line 15; a tune has only one`.
+- `ctest` takes 13 seconds where it took 6, and 67 in a Debug build. `test_engine` is 7 and 37 of those.
+- The work is in the folder and not committed.
+
+Decided:
+
+- A tune may have any number of instruments, with 16 voices each.
+- The window and the `volume` knob are left for later.
+- Round and round, releases, echoes and the reverb ring over into the next pass.
+- The notes that ring on from the pass before count against the 16 voices of the next.
+- A release that rings past the loop point is stopped by a repeat of its pitch in the next pass, like any repeat.
+- How live playback is to be shown to work on this machine, which has no sound card: from the samples and the pixels.
+  - The sound: every sample SDL's dummy audio device is handed, kept and compared with the engine's own, over several passes of the loop and while notes are edited.
+  - The play line: its column against the sample position, in the picture in memory, at every redraw while playing, and in two screenshots a moment apart.
+  - What that cannot show: how it sounds, and whether the line is in step with what is heard on a real card.
+- Space is to start and stop playback, and every instrument is to play though the window shows the first.
+
+Found on the way:
+
+- SDL's dummy audio device works on this machine. It opens at 48000 samples per second, asks for 512 samples at a time, and does not keep the time of the clock: it made 2.10 s of sound in 2.00 s. So the play line is to follow the count of samples played.
+- Making a tune in blocks costs nothing. The samples of the big tune take 3.5 to 3.8 s with no engine, as one block, and in blocks of 64, 512 or 4096.
+- All seven tunes in `tunes/` and the big tune can be played round and round. `tunes/scale.txt` begins its second pass with 0.62 of full scale already sounding, and `tunes/duet.txt` peaks at 0.7958 from its second pass on where its first peaks at 0.7934.
+- Two instruments that each fit can clip together: `tunes/duet.txt` peaks at 0.79, its bass alone at 0.57 and its lead alone at 0.38.
+
+Changed in the design, and now in `DESIGN.md`:
+
+- One instrument or several. "No second instrument or tracks" is gone and "No mixer" is in its place. The tune file has a second block in its example.
+- The engine fills one block after another, where it took a sample position, and plays once through or round and round.
+- Across the loop point: tails ring over, a repeat in the next pass stops a release, and notes that ring over keep their voices.
+- Under "Not decided yet": how the window shows a tune with more than one instrument.
+
+New in `FEATURES.md` today, besides what the three entries below list:
+
+- Ticked: a voice that copies what it needs from a note when it starts. The engine's notes do, and play on after the tune is changed or gone.
+- Under Speed, ticked: making a tune a block at a time costs nothing, with the times.
+- Under Live playback and Window, not built: what the engine still lacks for each line, the play line that follows the samples played, Space, and an option that saves what live playback made to a WAV file.
+- Under Testing, not built: the checks that are to show live playback works, as decided above.
+- Under "To decide": how far the play line runs ahead of what is heard on a real sound card, and whether the engine itself keeps to 16 voices.
+- Under "Later": faster engine tests.
+
+Not built, and next:
+
+- An audio device that asks the engine for its blocks, play and stop, and the play line.
+- A changed tune handed to the engine while it plays.
+- The other instruments of a tune in the window.
+
+Known limits:
+
+- Nobody has heard any of it. Every number above was measured from samples.
+- Nothing plays round and round yet but the tests, and the window makes no sound.
+- Instruments are balanced by the velocities of their notes only, and nothing keeps a tune under full scale.
+
+### The engine plays a tune round and round
+
+The second step towards live playback: the engine could play a tune once through, and can now go round its loop for as long as it is asked to. What rings on at the end of a pass sounds over the start of the next. Still no window and no audio device, and `render` plays once through as before.
+
+Added:
+
+- `Engine(tune, Play::Looped)` in `src/engine.h` plays the tune round and round. `Play::Once`, which is what it does when not told, plays it once through.
+  - Each pass begins on the sample the one before ends on, a loop later, and plays the notes again from the start of their waves.
+  - A release that runs past the end of the loop goes on falling over the start of the next pass.
+  - The delay and the reverb run on as if the tune had not come round, so echoes and the tail of the reverb sound in the next pass as well.
+  - The first pass begins in silence and is the tune once through, sample for sample. Every later pass begins with the end of the one before still ringing.
+  - `loop_length` is how many samples a pass is, so the place in the loop is `position() % loop_length()`.
+- A release that rings past the end of the loop is stopped by the first note of its pitch in the next pass, as a repeat stops it within a pass. A note is its own repeat a loop later, so no note rings on for more than a loop and 5 ms. `sounding` and `soundings` in `render.h` are told which way the tune is played.
+- `can_play(tune, error, Play::Looped)`: the notes that ring on from the pass before count against the 16 voices of an instrument. A 17th where the end of the loop runs into its start is refused with its line: `line 21: this is the 17th note sounding at once when the loop comes round, counting those still fading out from the pass before`.
+- `once_through_samples` in `render.h`: how long a tune is, played once through. The engine no longer has a `length`, since round and round it has none.
+
+Unchanged:
+
+- Every WAV file is the same as before, byte for byte, and `render` prints the same lines: the seven tunes in `tunes/` and the big tune, compared by checksum with the build before this entry.
+- `render` asks `can_play` about once through, as it did.
+
+Measured, six passes of each tune round and round in blocks of 512:
+
+- All seven tunes in `tunes/` and the big tune can be played round and round: none has a 17th note where it comes round.
+- `tunes/scale.txt` begins its second pass with 0.62 of full scale already sounding: the release of its last note, a C5, over its first.
+- `tunes/duet.txt` peaks at 0.7934 in its first pass and at 0.7958 in every pass after it, with the reverb of the pass before under it. The other six tunes peak no higher for going round.
+- The big tune: 1920 s of sound in 22.5 s, 85 times as fast as it plays.
+
+Tests, all in `test_engine`:
+
+- The thing to hold the engine against is the loop written out as one long tune and worked out with no engine: every note of every pass in turn, a loop later in each pass, and then the delay and the reverb over the whole row.
+- The same 27 tunes as once through, for three passes and a bit: bit for bit in one block, in blocks of 1, 37, 64, 512, 4096 and 48000 samples, in blocks of a different size every time, and in blocks that end on the last sample of a pass, the first of the next and the one after. The first pass of each against the tune once through.
+- A release over the loop point: the start of the second pass is, sample for sample, what follows the loop once through, and the third pass is the second.
+- Echoes over the loop point: with a delay of 1.5 seconds in a bar of 2, the second echo of a note lands a second into the next pass at exactly a quarter of the note, where the first pass is silent.
+- The reverb over the loop point: the start of the second pass is what follows the loop once through, until the note comes round.
+- A release stopped by a repeat in the next pass and by itself a loop later, with the samples it is stopped on; what is not stopped; the two no taller than one where the loop comes round.
+- The voices round and round: 16 notes on the first beat and one that rings over the loop point, refused; playable with 15, or with a release that is over in time, to the tick.
+- The checks were tried against six broken engines and failed on each: the notes of a new pass added up before those ringing on, a release not stopped by a repeat in the next pass, a pass that begins a sample late, echoes that start afresh with each pass, notes that ring over not counted against the voices, and a tail cut off at the loop point.
+- A rebuild from nothing gives no compiler warnings and all thirteen CTest programs pass, twice over, and once more in a build with `-DCMAKE_BUILD_TYPE=Debug`.
+
+Decided:
+
+- The notes that ring on from the pass before count against the 16 voices of the next.
+- A repeat in the next pass stops a release, like any repeat. Otherwise a tune whose last note is also its first would be twice as tall where it comes round, and a release longer than the loop would pile up on itself.
+
+Changed:
+
+- `DESIGN.md`: the engine plays once through or round and round; a pass begins on the sample the one before ends on; the repeat and the voices across the loop point.
+- `FEATURES.md`: looping in the engine and its checks are ticked, and so is the buffer-size check across the loop point.
+
+Now listed in `FEATURES.md` under "To decide":
+
+- Whether the first pass should sound like the later ones. It begins in silence.
+- What the window does with a tune that can be played once through but not round and round.
+- Whether `render` can play a tune more than once round, so that the loop point can be looked at in a file.
+
+Known limits:
+
+- Nothing plays round and round yet but the tests. `render` plays once, and the window makes no sound.
+- The engine does not check the voices itself. A tune that `can_play` refuses is played with more than 16.
+- A tune cannot be changed while the engine plays it.
+- Every pass starts its notes from the start of their waves, but the echoes and the reverb of all the passes before are under it, so with a delay or a reverb no two passes are the same samples.
+- Nobody has heard it.
+
+### An engine that makes a tune one block at a time
+
+The first step towards live playback, which asks for sound a few hundred samples at a time. `render` made a whole tune in one go, each note in turn from its first sample to its last. There is now an engine that makes the next block of any size, and `render` is built on it. No window and no audio device yet.
+
+Added:
+
+- `src/engine.cpp`: an `Engine` is made from a tune, and each call to `fill` makes the samples that follow those of the call before, as many as are asked for.
+  - It keeps the notes that sound from one call to the next, each with its own oscillator, envelope and filters, and starts a note in the block its first sample falls in.
+  - The delay and the reverb run on from block to block.
+  - It takes what it needs from the tune when it is made. The tune can change or be gone afterwards.
+  - `position` is how many samples it has made, and `length` how many the tune is played once through.
+- `render_tune` is the engine asked for the whole tune as one block.
+- `test_engine`, a thirteenth CTest program.
+
+Unchanged:
+
+- Every WAV file is the same as before, byte for byte, and `render` prints the same lines. Compared by checksum with the build before this entry: the seven tunes in `tunes/` and the big tune of `tools/big_tune.py`.
+- The speed. Measured in one program on the big tune, 327.8 s of sound, three times over:
+
+| How the samples are made | Time |
+|---|---|
+| With no engine, as before | 3.5 to 3.7 s |
+| The engine, one block | 3.6 to 3.7 s |
+| The engine, blocks of 64 | 3.7 to 3.8 s |
+| The engine, blocks of 512 | 3.6 to 3.7 s |
+| The engine, blocks of 4096 | 3.5 to 3.7 s |
+
+Tests:
+
+- The way `render_tune` made a tune before is kept in `test_engine` as the thing to hold the engine against: every note in turn written into one long row of samples, then the delay and the reverb over the row.
+- 27 tunes are tried: the seven in `tunes/`, and tunes with three instruments in each of the four waves, both filters, a note stopped by its repeat, a note cut off at the end of the loop, notes that are not in the order they begin in, with and without a delay and a reverb, 16 notes at once, and tunes with nothing to play.
+- For each, the engine's samples are those of the tune made the old way, bit for bit: in one block, from `render_tune`, in blocks of 1, 2, 37, 64, 512, 4096 and 48000 samples, and three times in blocks of a different size every time, from none to 700.
+- Blocks that end on the first sample of a note, the first of its release, the sample it is stopped on and its last, and one sample to either side of each.
+- A call writes the samples it was asked for and no others; a call for none writes nothing.
+- The engine plays on as it should after the tune it was made from is changed and then deleted.
+- After the tune the engine goes on: in silence, or with what is left of the echoes and the reverb, which stays under half a step of a 16-bit file.
+- The checks were tried against four broken engines and failed on each: notes added up in the order they begin, a release that falls on the first sample of a block missed, a note that begins on the first sample of the next block left out, and a reverb that starts afresh with a short block.
+- A rebuild from nothing gives no compiler warnings and all thirteen CTest programs pass, twice over, and once more in a build with `-DCMAKE_BUILD_TYPE=Debug`.
+
+Decided:
+
+- In loop playback a release that runs past the end of the loop rings on over the start of the next pass, and so do the echoes of the delay and the tail of the reverb.
+
+Changed:
+
+- `stop_seconds` is in `render.h`, for the engine to use.
+- `DESIGN.md`: the engine fills one block after another, where it took a sample position; the tails that ring over the loop point; the buffer-size check is bit for bit and against the tune worked out with no blocks.
+- `FEATURES.md`: the engine and its checks are ticked. Loop playback and the buffer-size check across the loop point stay open.
+
+Known limits:
+
+- The engine plays a tune once through. It does not loop yet, so nothing rings over the loop point.
+- It cannot be given a changed tune while it plays. That comes with the window.
+- It does not check the 16 voices of an instrument: `can_play` does, for one pass. Whether notes that ring over the loop point count against the voices of the next pass is listed under "To decide".
+- Samples are added up in the order the notes are in, so that every block size gives the same bits. The engine keeps the notes that sound in that order.
+
+### More than one instrument in a tune
+
+A tune had one instrument, so everything in it had one sound. A tune file may now have any number of `instrument` … `end` blocks, each with its own knobs and its own notes, and `render` plays them together.
+
+Added:
+
+- A second `instrument` … `end` block in a tune file, and a third, and so on, one after another. `tempo`, `bars`, `delay` and `reverb` stay outside them and are the same for all.
+  - A knob may be given once in each block. One that is left out takes its default, not the value another block gave it.
+  - `resonance` needs a `cutoff` in its own block: `line 8: "resonance" needs a "cutoff" line in the same instrument: one without a cutoff is not filtered`.
+  - A block begins after the `end` of the one before. Knobs and notes between two blocks are refused with their line, as they were before the first.
+  - Instruments have no names. They are told apart by their order in the file.
+- `render` plays every instrument with its own wave, filters, attack and release, and adds them up. The delay and the reverb take the sum, so all of them are echoed and ring.
+- Each instrument has 16 voices of its own. A 17th note sounding at once in one of them is refused with its line, whatever the others play.
+- A note is stopped by a repeat of its pitch in its own instrument only. The same pitch in another instrument stops nothing.
+- The line `render` prints counts the notes of all instruments and says how many there are when there is more than one: `15 notes in 2 instruments, 2 bars at 110 beats per minute`.
+- `tunes/duet.txt`: a bass of saws through a low-pass with resonance and a lead of triangles, with a reverb over both.
+
+Unchanged:
+
+- A tune with one instrument writes the same WAV file as before, byte for byte, and `render` prints the same line for it. Compared by checksum with the build at the last commit: the six tunes that were in `tunes/` and the big tune of `tools/big_tune.py`, which has 4608 notes, both filters, resonance, a delay and a reverb.
+- The big tune still renders in 3.8 s.
+- The format line is still `minisynth 1`.
+
+Measured, for `tunes/duet.txt`:
+
+- On the fourth beat of the first bar the bass holds an E3 and the lead a D5. The pitch of the bass is at 1.125 times the level of a plain saw of its height and the pitch of the lead at 0.945 times that of a plain triangle. Without the reverb they are at 1.176 and 0.999: the resonance of the bass raises its own pitch and leaves the lead as it is.
+- The file peaks at 0.79 of full scale. The bass alone peaks at 0.57 and the lead alone at 0.38.
+
+Changed:
+
+- In the code a `Tune` has a list of `Instrument`s, each with the six knobs that are built and its notes, where the knobs and notes were in the `Tune` itself. `sounding` and `soundings` in `render.h` take the instrument as well as the tune.
+- The reader no longer refuses a second instrument. Its message for a resonance without a cutoff now ends `in the same instrument: one without a cutoff is not filtered`.
+- For a tune with more than one instrument the message for a 17th note says `sounding at once in its instrument`.
+- The clipping warning of `render` names the resonance when any instrument has one.
+- `open` shows the notes of the first instrument, and says so for a tune with more: `showing tunes/duet.txt: the first of its 2 instruments, 8 notes`. The window is otherwise as it was.
+- `DESIGN.md`: instruments in what the program does, in the structure, in the tune file with a second block in its example, and as a measured check. "No second instrument or tracks" is gone; "No mixer" is in its place.
+- `FEATURES.md`: ticked under Sound engine, Files and Testing; "More than one instrument" is gone from "Later".
+
+Tests:
+
+- `test_tune`: the reader on three blocks and on each kind of bad block; two and three instruments together against each alone added up, sample for sample; each with its own wave, filter, release and voices; a repeat in another instrument; the delay and the reverb over three instruments against a delay and a reverb by hand; a file of two against the tune built by hand.
+- `test_cli`: a file of two instruments against the files of each alone added up, the warning when two instruments clip a tune that neither clips alone, the 17th note of a second instrument, `open` on the duet, and `tunes/duet.txt`.
+- The new checks were tried against five broken versions of the engine and failed on each: a repeat that stops a note of another instrument, the wave of the first instrument for all, the filter of the first for all, only the first instrument played, and only the voices of the first counted.
+- About 300 lines of the older tests name the instrument where they named the tune. What they check is as it was.
+- A rebuild from nothing gives no compiler warnings and all twelve CTest programs pass, twice over, and once more in a build with `-DCMAKE_BUILD_TYPE=Debug`.
+
+Decided:
+
+- Any number of instruments. Nothing limits them.
+- 16 voices for each instrument, not 16 for the tune.
+- The window and the `volume` knob are left for later.
+
+Now listed in `FEATURES.md`:
+
+- Not built: the other instruments of a tune in the window. They can be neither seen nor edited there.
+- To decide: how the window shows and chooses between instruments, whether instruments get names, how they are balanced against each other, and whether an instrument without notes is kept.
+
+Known limits:
+
+- Instruments are balanced by the velocities of their notes only. `volume` is not built.
+- More instruments make a taller tune and nothing turns it down. Two that each fit can clip together, and the warning does not say which is the loud one.
+- An error names the line and not the instrument. A tune that was not read from a file has no line, so a 17th note in it is not said to be in any one instrument.
+- A build from before this entry refuses a tune with a second instrument: `there is already an instrument on line …; a tune has only one`.
+- `open` on a tune with more than one instrument shows the first and no other.
+- Nobody has heard it.
+
 ### End of the day: speed
 
 No new features: minisynth felt slow on long tunes, in `render` and in the window, and both were measured and then fixed. The two entries below this one have the detail.

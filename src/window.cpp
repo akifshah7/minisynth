@@ -24,7 +24,9 @@ class RollWindow {
 public:
     RollWindow(SDL_Window* window, const Tune& tune)
         : window_(window),
-          notes_(tune.notes),
+          // Of the first instrument only: the window has no way to show
+          // or choose another yet.
+          notes_(tune.instruments.empty() ? std::vector<TuneNote>{} : tune.instruments.front().notes),
           // Fitted once, so that the rows stay where they are as notes are added.
           layout_(fit_roll(notes_, loop_ticks(tune), kWindowWidth, kWindowHeight)),
           image_(draw_roll(notes_, layout_)) {}

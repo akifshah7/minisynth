@@ -14,7 +14,8 @@ namespace {
 Tune two_notes() {
     Tune tune;
     tune.bars = 1;
-    tune.notes = {{0, 96, 60, 0.5, 0}, {96, 96, 64, 0.5, 0}};
+    tune.instruments.resize(1);
+    tune.instruments[0].notes = {{0, 96, 60, 0.5, 0}, {96, 96, 64, 0.5, 0}};
     return tune;
 }
 

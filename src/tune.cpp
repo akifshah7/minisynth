@@ -146,10 +146,8 @@ private:
         }
 
         if (word == "instrument") {
-            if (instrument_line_ != 0) {
-                return fail("there is already an instrument on line " +
-                            std::to_string(instrument_line_) + "; a tune has only one");
-            }
+            tune_.instruments.emplace_back();
+            knob_lines_.emplace_back();
             instrument_line_ = line_;
             in_instrument_ = true;
             return true;
@@ -193,49 +191,56 @@ private:
             tune_.reverb = seconds;
             return true;
         }
+        return read_knob(word, value);
+    }
+
+    // A knob of the instrument that is being read.
+    bool read_knob(const std::string& word, const std::string& value) {
+        Instrument& instrument = tune_.instruments.back();
+        KnobLines& given_on = knob_lines_.back();
         if (word == "osc1_wave") {
-            if (!first_time(word, wave_line_)) return false;
+            if (!first_time(word, given_on.wave)) return false;
             for (const WaveName& known : kWaveNames) {
                 if (value == known.name) {
-                    tune_.osc1_wave = known.wave;
+                    instrument.osc1_wave = known.wave;
                     return true;
                 }
             }
             return fail("osc1_wave must be saw, square, triangle or sine, not " + quoted(value));
         }
         if (word == "highpass") {
-            if (!first_time(word, highpass_line_)) return false;
+            if (!first_time(word, given_on.highpass)) return false;
             double cutoff = 0.0;
             if (!parse_number(value, cutoff) || cutoff < kMinCutoffHz || cutoff > kMaxCutoffHz) {
                 return fail("highpass must be a number of Hz from " + number_text(kMinCutoffHz) +
                             " to " + number_text(kMaxCutoffHz) + ", not " + quoted(value));
             }
-            tune_.highpass = cutoff;
+            instrument.highpass = cutoff;
             return true;
         }
         if (word == "cutoff") {
-            if (!first_time(word, cutoff_line_)) return false;
+            if (!first_time(word, given_on.cutoff)) return false;
             double cutoff = 0.0;
             if (!parse_number(value, cutoff) || cutoff < kMinCutoffHz || cutoff > kMaxCutoffHz) {
                 return fail("cutoff must be a number of Hz from " + number_text(kMinCutoffHz) +
                             " to " + number_text(kMaxCutoffHz) + ", not " + quoted(value));
             }
-            tune_.cutoff = cutoff;
+            instrument.cutoff = cutoff;
             return true;
         }
         if (word == "resonance") {
-            if (!first_time(word, resonance_line_)) return false;
+            if (!first_time(word, given_on.resonance)) return false;
             double resonance = 0.0;
             if (!parse_number(value, resonance) || resonance < kMinResonance ||
                 resonance > kMaxResonance) {
                 return fail("resonance must be a number from " + number_text(kMinResonance) +
                             " to " + number_text(kMaxResonance) + ", not " + quoted(value));
             }
-            tune_.resonance = resonance;
+            instrument.resonance = resonance;
             return true;
         }
         if (word == "amp_attack") {
-            if (!first_time(word, attack_line_)) return false;
+            if (!first_time(word, given_on.attack)) return false;
             double attack = 0.0;
             if (!parse_number(value, attack) || attack < kMinAttackSeconds ||
                 attack > kMaxAttackSeconds) {
@@ -243,11 +248,11 @@ private:
                             number_text(kMinAttackSeconds) + " to " +
                             number_text(kMaxAttackSeconds) + ", not " + quoted(value));
             }
-            tune_.amp_attack = attack;
+            instrument.amp_attack = attack;
             return true;
         }
         if (word == "amp_release") {
-            if (!first_time(word, release_line_)) return false;
+            if (!first_time(word, given_on.release)) return false;
             double release = 0.0;
             if (!parse_number(value, release) || release < kMinReleaseSeconds ||
                 release > kMaxReleaseSeconds) {
@@ -255,7 +260,7 @@ private:
                             number_text(kMinReleaseSeconds) + " to " +
                             number_text(kMaxReleaseSeconds) + ", not " + quoted(value));
             }
-            tune_.amp_release = release;
+            instrument.amp_release = release;
             return true;
         }
         return fail("the knob " + quoted(word) +
@@ -310,7 +315,8 @@ private:
             return fail("the velocity of a note must be a number from 0 to 1, not " +
                         quoted(words[4]));
         }
-        tune_.notes.push_back({static_cast<int>(start), static_cast<int>(length), pitch, velocity, line_});
+        tune_.instruments.back().notes.push_back(
+            {static_cast<int>(start), static_cast<int>(length), pitch, velocity, line_});
         return true;
     }
 
@@ -325,24 +331,32 @@ private:
         if (tempo_line_ == 0) return fail("there is no \"tempo\" line");
         if (bars_line_ == 0) return fail("there is no \"bars\" line");
         if (instrument_line_ == 0) return fail("there is no \"instrument\"");
-        if (resonance_line_ != 0 && cutoff_line_ == 0) {
-            return fail("line " + std::to_string(resonance_line_) +
-                        ": \"resonance\" needs a \"cutoff\" line: a tune without one is not filtered");
-        }
-
-        const int loop = loop_ticks(tune_);
-        for (const TuneNote& note : tune_.notes) {
-            if (note.start >= loop) {
-                return fail("line " + std::to_string(note.line) +
-                            ": the note starts at or after the end of the loop, which is at tick " +
-                            std::to_string(loop) + " (" + std::to_string(tune_.bars) +
-                            (tune_.bars == 1 ? " bar)" : " bars)"));
+        for (const KnobLines& given_on : knob_lines_) {
+            if (given_on.resonance != 0 && given_on.cutoff == 0) {
+                return fail("line " + std::to_string(given_on.resonance) +
+                            ": \"resonance\" needs a \"cutoff\" line in the same instrument: one "
+                            "without a cutoff is not filtered");
             }
         }
 
-        std::stable_sort(tune_.notes.begin(), tune_.notes.end(), [](const TuneNote& a, const TuneNote& b) {
-            return a.start != b.start ? a.start < b.start : a.pitch < b.pitch;
-        });
+        const int loop = loop_ticks(tune_);
+        for (const Instrument& instrument : tune_.instruments) {
+            for (const TuneNote& note : instrument.notes) {
+                if (note.start >= loop) {
+                    return fail("line " + std::to_string(note.line) +
+                                ": the note starts at or after the end of the loop, which is at tick " +
+                                std::to_string(loop) + " (" + std::to_string(tune_.bars) +
+                                (tune_.bars == 1 ? " bar)" : " bars)"));
+                }
+            }
+        }
+
+        for (Instrument& instrument : tune_.instruments) {
+            std::stable_sort(instrument.notes.begin(), instrument.notes.end(),
+                             [](const TuneNote& a, const TuneNote& b) {
+                                 return a.start != b.start ? a.start < b.start : a.pitch < b.pitch;
+                             });
+        }
         return true;
     }
 
@@ -355,13 +369,19 @@ private:
     int bars_line_ = 0;
     int delay_line_ = 0;
     int reverb_line_ = 0;
+    // The line the last instrument begins on, or 0 if there is none yet.
     int instrument_line_ = 0;
-    int wave_line_ = 0;
-    int highpass_line_ = 0;
-    int cutoff_line_ = 0;
-    int resonance_line_ = 0;
-    int attack_line_ = 0;
-    int release_line_ = 0;
+    // The line each knob was given on, or 0, for each instrument of tune_.
+    // A knob may be given once in every instrument.
+    struct KnobLines {
+        int wave = 0;
+        int highpass = 0;
+        int cutoff = 0;
+        int resonance = 0;
+        int attack = 0;
+        int release = 0;
+    };
+    std::vector<KnobLines> knob_lines_;
 };
 
 }  // namespace

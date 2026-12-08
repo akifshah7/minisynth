@@ -18,13 +18,16 @@ What minisynth is meant to do, ticked when it is built and tested. The reasoning
 - [x] High-pass filter, 12 dB per octave, with a cutoff and nothing else: one for each note, before its low-pass
 - [x] Delay for the whole tune: everything it plays comes back one delay time later at the feedback times its level, again and again
 - [x] Simple reverb for the whole tune, after the delay: a tail that takes the reverb time to fall by 60 dB, made of four delays that feed back and two all-pass delays
-- [ ] Voice that copies what it needs from a note when it starts
-- [ ] Instrument object owning its patch and 16 voices, with a rule for taking a voice when all are busy
+- [x] More than one instrument in a tune: each plays its own notes with its own knobs and its own 16 voices, they are added up, and the delay and the reverb take the sum
+- [x] Voice that copies what it needs from a note when it starts: a note that sounds in the engine has its own pitch, velocity and end, and plays on after the tune it came from is changed or gone
+- [ ] Instrument object owning its patch and 16 voices, with a rule for taking a voice when all are busy; the engine keeps the knobs of each instrument with the notes it is sounding, but takes no voice away: it plays as many notes as it is given, and `can_play` is asked first
 - [x] Velocity scales loudness: it is the height of the note's wave
 - [ ] Master level with headroom
 - [ ] Something that keeps a tune under full scale when its notes come out taller than their velocities: resonance, the high-pass, the echoes of the delay and the reverb all make them so, far beyond the 16 voices the master level was meant to make room for
-- [ ] Loop playback of a fixed number of bars, with release tails ringing past the loop point
-- [ ] Same samples for any buffer size and on every run
+- [x] An engine that makes a tune one block of samples at a time, once through, each block going on where the last stopped: the same samples, bit for bit, for any block size and on every run; `render` is this engine asked for the whole tune as one block
+- [x] The engine plays a tune round and round its loop as well as once through: each pass begins on the sample the one before ends on, and the releases, the echoes and the reverb of a pass ring on over the start of the next; the first pass begins in silence and is the tune once through, sample for sample
+- [x] Round and round, a release that rings past the end of the loop is stopped by the first note of its pitch in the next pass, as a repeat stops it within a pass; that is the note itself at the latest, so no note rings on for more than a loop and 5 ms
+- [x] Round and round, the notes that ring on from the pass before count against the 16 voices of an instrument: `can_play` is asked which way the tune is played, and refuses a 17th note where the end of the loop runs into its start, with its line. Nothing asks it yet but the tests: `render` plays once through
 
 ## Files
 
@@ -35,10 +38,10 @@ What minisynth is meant to do, ticked when it is built and tested. The reasoning
 - [ ] Tune file reader: the other 12 knobs; they are refused for now, with the line
 - [ ] Tune file writer; load-then-save gives the same bytes
 - [x] `minisynth render <tune.txt> <file.wav>`: a tune played into a WAV file, once through the loop, with no window
-- [x] Notes that sound together in a tune are added up: chords, and notes that start while others sound; up to 16 at once, counting each until its release is over, and a 17th is refused with its line
-- [x] A note that starts in the release of an earlier note of the same pitch stops it: the earlier one falls silent in a straight line over the attack time or 5 ms, whichever is shorter, instead of ringing on under the new one, so a repeated note is no taller than one; its voice is free once it is silent
+- [x] Notes that sound together in a tune are added up: chords, and notes that start while others sound; up to 16 at once in one instrument, counting each until its release is over, and a 17th is refused with its line
+- [x] A note that starts in the release of an earlier note of the same pitch in the same instrument stops it: the earlier one falls silent in a straight line over the attack time or 5 ms, whichever is shorter, instead of ringing on under the new one, so a repeated note is no taller than one; its voice is free once it is silent
 - [x] `render` warns when notes add up past full scale and the WAV file is clipped
-- [ ] A clipping warning that says what made the tune too tall: it says "the notes add up to" also when one note alone is clipped, names the resonance, the delay and the reverb whenever the tune has them, whichever it was, and never names the high-pass
+- [ ] A clipping warning that says what made the tune too tall: it says "the notes add up to" also when one note alone is clipped, names the resonance, the delay and the reverb whenever the tune has them, whichever it was, never names the high-pass, and does not say which instrument is the loud one
 - [x] `amp_release` in a tune: each note holds to the end of its length and then falls to silence in a straight line over that time, in place of the fixed 5 ms fade
 - [x] `cutoff` in a tune, 20 to 18000 Hz: every note goes through the low-pass filter at that cutoff; a tune without the line is not filtered
 - [x] `resonance` in a tune, 0 to 1: the filter of every note raises what lies near the cutoff; refused with its line in a tune without a `cutoff` line, which is not filtered
@@ -51,6 +54,9 @@ What minisynth is meant to do, ticked when it is built and tested. The reasoning
 - [x] `reverb <seconds>` in a tune, outside the instrument: how long it rings, 0.2 to 10 seconds; a tune without the line has no reverb
 - [x] The WAV file of a tune with a reverb goes on for twice the reverb time after the last note or echo, by when the tail is 120 dB down; `render` says so, and names the reverb in its clipping warning
 - [x] A note written to last beyond the end of the loop is cut off there and released like any note; one that starts at or after the end is refused with its line
+- [x] Any number of `instrument` … `end` blocks in a tune file, one after another, each with its own knobs and notes: a knob may be given once in each and takes its default where it is left out, whatever another block gives it, and `resonance` needs a `cutoff` in its own block
+- [x] `render` plays all the instruments of a tune together: a file with one instrument is the same bytes as before, and one with more is each of them alone, added up
+- [x] `render` says how many instruments a tune has when it has more than one, counts the notes of all of them, and its clipping warning names the resonance when any of them has one
 - [ ] Render a tune with the whole instrument: the rest of the patch and the master level
 
 ## Test tone and file summary
@@ -70,20 +76,22 @@ Not in the original design. Built first, to have a sound in a file and a way to 
 
 ## Live playback
 
-- [ ] SDL audio output calling the same engine as the WAV render
-- [ ] New note list swapped in under the SDL audio lock after each edit
-- [ ] Play, stop and loop
+- [ ] SDL audio output calling the same engine as the WAV render; the engine can now be asked for a block at a time and go round the loop, which is what an audio device needs, but nothing opens one yet
+- [ ] New note list swapped in under the SDL audio lock after each edit; the engine cannot be given a changed tune while it plays yet
+- [ ] Play, stop and loop; Space is to start and stop, and every instrument is to play though the window shows the first
+- [ ] An option that saves what live playback made to a WAV file, to be listened to on a machine with speakers
 
 ## Window
 
 - [x] `minisynth open <tune.txt>`: a window with the notes of a tune file drawn as a piano roll; nothing can be played
 - [x] Piano roll: notes, a row for each semitone, a keyboard down the left side, and lines at bars, beats and sixteenths
-- [ ] Piano roll: playhead
+- [ ] Piano roll: a play line that moves with the sound; it is to follow the count of samples played and not the clock, because an audio device does not keep the time of the clock: SDL's dummy device on this machine asks for 512 samples at a time and makes 2.10 s of sound in 2.00 s
 - [x] Add a note with a click of the left button on an empty place of the grid: a sixteenth long, on the sixteenth and in the row the click fell in; `open` prints it as a line of a tune file
 - [x] Move a note by dragging it with the left button: into the row under the pointer and by whole sixteenths, as far as the edges of the loop and the rows the window shows; `open` prints the note as it was and as it is when the button is let go
 - [x] Stretch a note by dragging its right edge, the last 6 pixels of it, with the left button: longer or shorter by whole sixteenths, no shorter than one and no further than the end of the loop; `open` prints the note as it was and as it is when the button is let go
 - [x] Delete a note with a right click on it; `open` prints the note and how many notes are left
 - [x] The window redraws once for all the clicks and mouse movements that are waiting, not once for each, so a dragged note keeps up with the pointer: a redraw takes about 5.5 ms under `xvfb-run`, which is longer than a mouse takes to report its next movement
+- [ ] The other instruments of a tune in the window: `open` shows the notes of the first one only, and says so; the rest can be neither seen nor edited
 - [ ] Save from the window: every note added, moved, stretched or deleted is lost when the window closes, and all that is kept of it is the line `open` prints for each change; this waits for the tune file writer
 - [ ] Load another tune from the window; a tune is opened by naming it to `open` for now
 - [ ] Undo: a note that is deleted, moved or stretched cannot be had back, and a drag cannot be abandoned halfway
@@ -101,6 +109,7 @@ Not in the original design. Measured on the tune `tools/big_tune.py` writes: 64 
 - [x] Builds are optimised unless another build type is asked for: `CMakeLists.txt` picks `Release` when none is given, where it used to give the compiler no optimisation flag; `render` of the big tune takes 3.8 s where it took 19, and writes the same bytes
 - [x] `tools/big_tune.py <tune.txt>`: writes the big tune, the same every time, so a render can be timed again later; it needs Python 3
 - [x] A dragged note keeps up with the pointer on a tune of any size: the redraw once for all that is waiting, under Window
+- [x] Making a tune a block at a time costs nothing: the samples of the big tune take 3.5 to 3.8 s made with no engine, by the engine as one block, and in blocks of 64, 512 or 4096; round and round in blocks of 512 the engine makes 1920 s of it in 22.5 s, 85 times as fast as it plays
 
 ## Testing
 
@@ -129,6 +138,9 @@ Not in the original design. Measured on the tune `tools/big_tune.py` writes: 64 
 - [x] Delay checks, in a tune: the 16 echoes of a single short note, each on its sample, the note again sample for sample at half the height of the one before, 6.02 dB down each time, with silence between; a tune of chords and filters with a delay against the same tune without, every sample, at four delay times and feedbacks, for all four waves; what is left when the samples end; a feedback of 0 equal to no delay; 16 notes at once still played; in a file, a short note and its echoes against the note alone, the echoes too quiet for the file, the warning when echoes clip a tune, and `tunes/echo.txt`
 - [x] Reverb checks, on the reverb alone: silence stays silent; one sample of sound comes out as it went in and its tail begins 1427 samples later; that tail falls by 60 dB in the time asked for and 0.03 seconds, and by 15 dB in each quarter, at six times from 0.2 to 10 seconds; the tail of a tenth of a second of sine within a tenth of the time, where it starts against the sound, and gone by twice the time; twice the sound in is twice out; how tall a held note on the worst pitch comes out
 - [x] Reverb checks, in a tune: the tail of a single short note at seven times from 0.2 to 10 seconds, how long it takes to fall by 60 dB and where it is 20 and 40 dB down; the note untouched until its tail begins; a tune of chords, a filter and a delay with a reverb against the same tune through a delay and a reverb by hand, every sample; nothing left at the end; in a file, a short note with and without a reverb, the fall measured in the file, the line `render` prints, the warning when a held note clips, and `tunes/room.txt`
+- [x] Instrument checks, in the reader: three blocks read in their order, each with its own knobs, notes and line numbers; a knob left out of one takes its default and not the value of another; the same knob in two blocks is two knobs and twice in one is refused; a resonance refused where its own block has no cutoff, whatever the others have; a block begun before the last has its `end`, one with no `end`, and knobs and notes between blocks, each refused with its line
+- [x] Instrument checks, in a tune: two and three instruments together equal to each alone added up, sample for sample, at two tempos; the same within a millionth whatever their order; an instrument without notes adds nothing; a sine in one instrument untouched by the low-pass of another, 2.5 octaves under it; each with its own release, and the tune as long as the one that rings longest; a note repeated by another instrument not stopped, where the same two notes in one instrument are; 16 notes at once in each of three instruments playable and a 17th in the second refused with its line; a delay and a reverb over three instruments against the same tune through a delay and a reverb by hand, every sample; a file of two instruments equal to the tune built by hand
+- [x] Instrument checks, in a file: a tune of two instruments against the files of each alone added up, to within one step of a 16-bit file; the pitch of each at the level of its own wave; the line `render` prints; the order of the two not heard; the warning when two instruments clip a tune that neither clips alone, and the resonance of either named in it; `open` given both and saying it shows the first; and `tunes/duet.txt`
 - [x] Robustness checks for what is built: the shortest notes, the lowest and highest pitches and the extremes of `delay`, `reverb`, `highpass`, `cutoff`, `resonance`, `amp_attack` and `amp_release`, for all four waves, give no invalid numbers
 - [x] Same tune, same samples on every run
 - [x] Piano roll checks, on the picture in memory with no window: every note in its place pixel for pixel and nothing else in a note's colour, a note past the end of the loop drawn as one that ends with it, the shortest note in the longest loop, the lines at bars, beats and sixteenths, the rows and keyboard against the piano, every note from `C0` to `B9` on one picture
@@ -140,8 +152,12 @@ Not in the original design. Measured on the tune `tools/big_tune.py` writes: 64 
 - [x] Redraw checks with SDL's dummy video driver: 480 movements of a dragged note that are waiting when the window opens are one redraw and leave the note where the last one put it, a click that comes after a redraw gets a redraw of its own, and movements that change nothing get none
 - [ ] A check run by CTest that the window shows the picture: compared by hand for now, a screenshot under `xvfb-run` against the picture in memory
 - [ ] Measured checks still to build: osc 2 pitch and detune, decay and sustain, the envelope amount of the filter, the low-pass staying stable while its cutoff moves fast, clicks when a voice is taken, the 17th note taking the voice the rule says, headroom, robustness with the knobs still to come at their extremes
-- [ ] Buffer-size independence
-- [ ] Live output equals offline render under `SDL_AUDIODRIVER=dummy`, also while songs are swapped in
+- [x] Engine checks, once through: 27 tunes, the seven in `tunes/` and others with every wave, both filters, repeats, a delay and a reverb, each against the same tune worked out with no engine, every note in turn from its first sample to its last, bit for bit: in one block, from `render_tune`, in blocks of 1, 2, 37, 64, 512, 4096 and 48000 samples and in blocks of a different size every time; blocks that end on the first sample of a note, of its release and of its stop and on its last, and one sample to either side; a call writes its block and nothing else, and a call for no samples nothing; the engine keeps nothing of the tune it was made from; after the tune it goes on, in silence or with what is left of the echoes and the reverb, under half a step of a 16-bit file
+- [x] Engine checks, round and round: the same 27 tunes for three passes and a bit, each against its loop written out as one long tune and worked out with no engine, bit for bit: in one block, in blocks of 1, 37, 64, 512, 4096 and 48000 samples, in blocks of a different size every time, and in blocks that end on the last sample of a pass, the first of the next and the one after; the first pass against the tune once through
+- [x] Loop point checks: a release that rings over the start of the next pass sample for sample as it rings after the loop once through, and the third pass equal to the second; the second echo of a note a second into the next pass at a quarter of the note, where the first pass is silent; the tail of a reverb over the start of the next pass as after the loop once through; a release stopped by a repeat in the next pass, by itself a loop later, and what is not stopped: another pitch, a release already over, one as short as the stop; a repeat in the same pass comes first; the position counted on through five passes; a tune with nothing to play
+- [x] Voice checks, round and round: 16 notes on the first beat and one that rings over the loop point refused, with its line and "when the loop comes round"; playable with a release that is over in time, to the tick, or with 15; a note that is being stopped still has its voice; another instrument has its own; a tune refused once through refused in the same words
+- [ ] Live output equals offline render under `SDL_AUDIODRIVER=dummy`, also while songs are swapped in: every sample the audio callback hands over kept and compared with the engine's own, over several passes of the loop, and with notes added, moved and deleted while it plays
+- [ ] Play line checks: in the picture in memory, the line in the column of its sample position and nothing else changed; while playing under the dummy audio and video drivers, the position and the column at every redraw, the column right each time, moving forward and jumping back only at the loop point; two screenshots under `xvfb-run` a moment apart
 - [x] WAV round trip
 - [ ] Tune file round trip
 
@@ -170,6 +186,22 @@ Not in the original design. Measured on the tune `tools/big_tune.py` writes: 64 
 - [ ] Whether a note can be dragged to hang over the end of the loop; for now it stops where its end reaches the end of the loop, and a note already past it does not move right
 - [ ] What becomes of a note put down on another of the same pitch; both are kept for now, one drawn over the other
 - [ ] Whether the press that adds a note can go on to drag it; not for now
+- [x] A tune may have any number of instruments; nothing limits them but the time a render takes
+- [x] Each instrument has 16 voices of its own, as the design has it, so a tune of two can sound 32 notes at once
+- [x] A note is stopped by a repeat of its pitch in its own instrument only: the same pitch in another instrument is another sound
+- [x] The format line stays `minisynth 1`: every tune written before reads as it did. A build from before this refuses a tune with a second instrument, with `there is already an instrument on line …; a tune has only one`
+- [ ] How the window shows a tune with more than one instrument, and how one is chosen to edit; `open` shows the first for now
+- [ ] Whether instruments get names; they are told apart by their order in the file for now, and an error names the line and not the instrument
+- [ ] How instruments are balanced against each other; by the velocities of their notes for now, since `volume` is not built
+- [ ] Whether an instrument without notes is kept; it is read and adds nothing for now
+- [x] The notes that ring over the loop point count against the 16 voices of the next pass
+- [x] A release that rings over the loop point is stopped by a repeat of its pitch in the next pass, like any repeat: otherwise a tune whose last note is its first would be twice as tall where it comes round, and a release longer than the loop would pile up on itself
+- [ ] Whether the first pass of loop playback should sound like the later ones; it begins in silence for now, and every pass after it begins with the end of the one before still ringing
+- [ ] What the window does with a tune that can be played once through but not round and round; nothing is built that plays round and round yet
+- [ ] Whether `render` can play a tune more than once round, so that the loop point can be looked at in a file; it plays once through for now
+- [x] How live playback is shown to work on a machine with no sound card: from the samples the dummy audio device is handed and from the pixels of the play line, as listed under Testing. What that cannot show is how it sounds, and whether the line is in step with what is heard
+- [ ] How far the play line runs ahead of what is heard on a real sound card, which plays a block some time after it is made; it cannot be measured here
+- [ ] Whether the engine itself keeps to 16 voices; it plays whatever it is given for now
 - [ ] Rule for which voice a new note takes; a tune with a 17th note sounding at once, counting those still in their release, is refused for now
 - [ ] How far the master level turns the instrument down; until it is built a render adds notes up as they are, so a loud chord is clipped, with a warning
 - [ ] Knob defaults and the range of the envelope amount; a tune file without them gets `osc1_wave saw`, `amp_attack 0.005` and `amp_release 0.3` for now, the values in the design's example
@@ -185,6 +217,8 @@ Not in the original design. Measured on the tune `tools/big_tune.py` writes: 64 
   - The low-pass with no resonance: a square swings 9% past its height after each edge with the cutoff at 2000 Hz or under, and up to 23% at 18000 Hz.
   - The high-pass: a saw is up to 2.0 times its height and a square up to 2.4 times, though both are quieter.
   - The delay: echoes add to the notes they land on. `tunes/scale.txt` peaks at 0.90 and reaches 1.34 with `delay 0.25 0.5`; a sound that never stops is built up to 10 times its level at a feedback of 0.9.
+  - More instruments: each adds its notes to the rest. `tunes/duet.txt` peaks at 0.79, where its bass alone peaks at 0.57 and its lead alone at 0.38.
+  - Going round: what rings on from the end of a pass adds to the start of the next. `tunes/scale.txt` begins its second pass with 0.62 of full scale already sounding, and `tunes/duet.txt` peaks at 0.7958 from its second pass on, where its first peaks at 0.7934. Of the seven tunes in `tunes/` only the duet peaks higher for going round.
   - The reverb: held notes build it up. `tunes/scale.txt` reaches 0.96 with `reverb 2` and 1.06 with `reverb 10`; a square held on the worst pitch is 8.7 times its height at 10 seconds.
   - What could be done: a master level that turns everything down by a fixed amount, which would have to be 20 times to cover resonance alone; a limiter or a soft bend at the output, which changes the sound of loud tunes; a filter that turns its own sound down as its resonance goes up, and a delay and reverb that do the same; or leaving it to the tune, as now, with lower velocities. `tunes/bass.txt` and `tunes/octaves.txt` have velocities of 0.4 for this reason.
 - [ ] Whether the cutoffs follow the pitch of a note; they are the same for every note for now, so a note far over the low-pass cutoff is nearly silent and one far under the high-pass cutoff is thin
@@ -209,7 +243,7 @@ Not in the original design. Measured on the tune `tools/big_tune.py` writes: 64 
 - [ ] Whether a stopped note should hand its voice to the note that stops it; it keeps it for the 5 ms it takes to fall silent for now, so with all 16 voices sounding a repeat is refused as the 17th
 - [ ] What the reader does with a file that is not UTF-8 or plain text, such as UTF-16, which Windows editors call "Unicode"; it is refused for now with `line 1: a tune file begins with the line "minisynth 1"`, which does not say what is wrong, and so is a file with old Mac line endings
 - [ ] What the reader does with a note length too large to be a number of ticks; it is read as a billion ticks for now, which a save would not write back as it was
-- [ ] What becomes of a release that runs past the end of the loop in loop playback, and of the echoes of a delay and the tail of a reverb; in a render they follow the loop
+- [x] In loop playback a release that runs past the end of the loop rings on over the start of the next pass, and so do the echoes of a delay and the tail of a reverb; in a render they follow the loop. Loop playback is not built yet
 - [x] The time of the delay is in seconds, like the envelope times, so it does not follow the tempo: an eighth at 120 beats per minute is written 0.25
 - [ ] Whether the reverb gets a level of its own; for now it is added at a quarter of what its delays give, so the tail of a short note starts out 10 to 21 dB under the note, nearer the longer the time, and a long time is also a loud reverb for notes that are held
 - [x] The reverb time is 0.2 to 10 seconds. Under 0.2 the tail cannot be made as short as asked: the all-pass delays alone ring for 0.1 seconds
@@ -225,8 +259,8 @@ Not in the original design. Measured on the tune `tools/big_tune.py` writes: 64 
 
 ## Later, not planned now
 
-- More than one instrument
 - A window that can be resized, and zooming in on a long loop
+- Faster engine tests: `test_engine` holds 27 tunes against the tune worked out plainly at every block size it tries, once through and round and round, and takes 7 of the 13 seconds of `ctest`, and 37 of 67 in a build with `-DCMAKE_BUILD_TYPE=Debug`
 - An LFO for vibrato or filter movement
 - Stronger band-limiting, if the false tones left near the top of the range can be heard
 - Named options for the plain values of the wave commands, so a length can be given without a pitch
@@ -234,7 +268,7 @@ Not in the original design. Measured on the tune `tools/big_tune.py` writes: 64 
 - `info` showing how the loudness changes over the file, to see an attack without measuring it by hand
 - `info` measuring the pitch of a whole long file, not only its first 21.85 s
 - `info` naming more than one pitch, or the pitch from moment to moment: for a tune or a chord it now names only the loudest
-- A render that brings the last release round to the start of the loop, for a file that repeats without a gap
+- A render that brings the last release round to the start of the loop, for a file that repeats without a gap; the engine can play round and round now, so this is its second pass written to a file
 - Writing long files piece by piece: 600 s at 192000 samples per second now takes 680 MB of memory, and a tune with `delay 2 0.9` runs on for 254 s after its last note
 - `info` showing how bright a file is and how long it takes to die away: the overtones, echoes and tails of the filters, the delay and the reverb were all measured in the tests
 - A reverb that sounds less simple: more delays, and a tail that loses its high part first

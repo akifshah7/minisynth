@@ -1,6 +1,6 @@
 # minisynth
 
-A small software synthesizer with a piano roll, in C++. So far it can only write a sine, square, saw or triangle test tone to a WAV file, play a tune file of notes and chords into a WAV file, through a high-pass filter and a low-pass filter with resonance and with the echoes of a delay and the tail of a reverb if the tune asks for them, show the notes of a tune file as a piano roll in a window where they can be added, moved, stretched and deleted with the mouse but not yet saved or heard, and summarise a WAV file; [FEATURES.md](FEATURES.md) tracks what is built.
+A small software synthesizer with a piano roll, in C++. So far it can only write a sine, square, saw or triangle test tone to a WAV file, play a tune file of notes and chords into a WAV file, with one instrument or several that each have their own sound, through a high-pass filter and a low-pass filter with resonance and with the echoes of a delay and the tail of a reverb if the tune asks for them, show the notes of a tune file as a piano roll in a window where they can be added, moved, stretched and deleted with the mouse but not yet saved or heard, and summarise a WAV file; [FEATURES.md](FEATURES.md) tracks what is built.
 
     cmake -S . -B build -G Ninja                  # optimised; add -DCMAKE_BUILD_TYPE=Debug for a build for a debugger
     cmake --build build
@@ -20,7 +20,9 @@ A small software synthesizer with a piano roll, in C++. So far it can only write
     ./build/minisynth render tunes/octaves.txt scratch/octaves.wav   # a tune with a highpass line: the low notes lose their low part
     ./build/minisynth render tunes/echo.txt scratch/echo.wav     # a tune with a delay line: one short note and its echoes
     ./build/minisynth render tunes/room.txt scratch/room.wav     # a tune with a reverb line: one short note and its tail
+    ./build/minisynth render tunes/duet.txt scratch/duet.wav     # a tune with two instruments: a bass and a lead, each with its own sound
     ./build/minisynth open tunes/chords.txt       # the notes of a tune file as a piano roll, in a window; Escape closes it
+                                                  # of a tune with more than one instrument it shows the first
                                                   # a click on the grid adds a sixteenth note, dragging a note
                                                   # moves it, dragging its right edge stretches it and a right
                                                   # click on it deletes it; all four are printed but not saved

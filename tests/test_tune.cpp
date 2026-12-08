@@ -29,7 +29,15 @@ Tune parsed(const std::string& text) {
     std::string error;
     CHECK(parse_tune(text, tune, error));
     CHECK(error.empty());
+    // A tune that was read has an instrument. One that was not gets one
+    // here, so that the checks which look at it fail and do not crash.
+    if (tune.instruments.empty()) tune.instruments.resize(1);
     return tune;
+}
+
+// The first instrument of a tune file, which is the only one of most.
+Instrument parsed_instrument(const std::string& text) {
+    return parsed(text).instruments[0];
 }
 
 // Checks that the text is refused with a reason that begins with `where`
@@ -41,7 +49,7 @@ void check_refused(const std::string& text, const std::string& where, const std:
     const bool read = parse_tune(text, tune, error);
     CHECK(!read);
     CHECK(tune.bars == 1234);
-    CHECK(tune.notes.empty());
+    CHECK(tune.instruments.empty());
     const bool as_expected = error.compare(0, where.size(), where) == 0 &&
                              error.find(what) != std::string::npos;
     CHECK(as_expected);
@@ -72,54 +80,57 @@ void test_reads_tempo_bars_knobs_and_notes() {
     CHECK(tune.tempo == 90.0);
     CHECK(tune.bars == 3);
     CHECK(loop_ticks(tune) == 1152);
-    CHECK(tune.osc1_wave == Wave::Square);
-    CHECK(tune.cutoff && *tune.cutoff == 1200.5);
-    CHECK(tune.resonance == 0.3);
-    CHECK(tune.highpass && *tune.highpass == 150.0);
-    CHECK(tune.amp_attack == 0.25);
-    CHECK(tune.amp_release == 0.4);
-    CHECK(tune.notes.size() == 3);
-    if (tune.notes.size() != 3) return;
-    CHECK(tune.notes[0].start == 0 && tune.notes[0].length == 96);
-    CHECK(tune.notes[0].pitch == 60 && tune.notes[0].velocity == 0.8);
-    CHECK(tune.notes[1].start == 96 && tune.notes[1].length == 48);
-    CHECK(tune.notes[1].pitch == 54 && tune.notes[1].velocity == 0.25);
+    CHECK(tune.instruments.size() == 1);
+    const Instrument& instrument = tune.instruments[0];
+    CHECK(instrument.osc1_wave == Wave::Square);
+    CHECK(instrument.cutoff && *instrument.cutoff == 1200.5);
+    CHECK(instrument.resonance == 0.3);
+    CHECK(instrument.highpass && *instrument.highpass == 150.0);
+    CHECK(instrument.amp_attack == 0.25);
+    CHECK(instrument.amp_release == 0.4);
+    const std::vector<TuneNote>& notes = instrument.notes;
+    CHECK(notes.size() == 3);
+    if (notes.size() != 3) return;
+    CHECK(notes[0].start == 0 && notes[0].length == 96);
+    CHECK(notes[0].pitch == 60 && notes[0].velocity == 0.8);
+    CHECK(notes[1].start == 96 && notes[1].length == 48);
+    CHECK(notes[1].pitch == 54 && notes[1].velocity == 0.25);
     // The last note ends exactly at the end of the loop.
-    CHECK(tune.notes[2].start == 1056 && tune.notes[2].length == 96);
-    CHECK(tune.notes[2].pitch == 69 && tune.notes[2].velocity == 1.0);
+    CHECK(notes[2].start == 1056 && notes[2].length == 96);
+    CHECK(notes[2].pitch == 69 && notes[2].velocity == 1.0);
     // Each note remembers the line it was written on.
-    CHECK(tune.notes[0].line == 14 && tune.notes[1].line == 15 && tune.notes[2].line == 16);
+    CHECK(notes[0].line == 14 && notes[1].line == 15 && notes[2].line == 16);
 }
 
 void test_each_wave_name() {
-    CHECK(parsed(tune_text("osc1_wave saw\n")).osc1_wave == Wave::Saw);
-    CHECK(parsed(tune_text("osc1_wave square\n")).osc1_wave == Wave::Square);
-    CHECK(parsed(tune_text("osc1_wave triangle\n")).osc1_wave == Wave::Triangle);
-    CHECK(parsed(tune_text("osc1_wave sine\n")).osc1_wave == Wave::Sine);
+    CHECK(parsed_instrument(tune_text("osc1_wave saw\n")).osc1_wave == Wave::Saw);
+    CHECK(parsed_instrument(tune_text("osc1_wave square\n")).osc1_wave == Wave::Square);
+    CHECK(parsed_instrument(tune_text("osc1_wave triangle\n")).osc1_wave == Wave::Triangle);
+    CHECK(parsed_instrument(tune_text("osc1_wave sine\n")).osc1_wave == Wave::Sine);
 }
 
 void test_missing_knobs_take_their_defaults() {
     const Tune tune = parsed(tune_text("note 0 96 C4 0.8\n"));
-    CHECK(tune.osc1_wave == Wave::Saw);
-    CHECK(tune.amp_attack == 0.005);
-    CHECK(tune.amp_release == 0.3);
+    CHECK(tune.instruments[0].osc1_wave == Wave::Saw);
+    CHECK(tune.instruments[0].amp_attack == 0.005);
+    CHECK(tune.instruments[0].amp_release == 0.3);
     // There is no cutoff unless the file gives one: the tune is not filtered.
-    CHECK(!tune.cutoff);
-    CHECK(tune.resonance == 0.0);
-    CHECK(tune.notes.size() == 1);
+    CHECK(!tune.instruments[0].cutoff);
+    CHECK(tune.instruments[0].resonance == 0.0);
+    CHECK(tune.instruments[0].notes.size() == 1);
     // There is no delay and no reverb unless the file gives one.
     CHECK(!tune.delay);
     CHECK(!tune.reverb);
     // A cutoff alone has no resonance.
-    CHECK(parsed(tune_text("cutoff 800\n")).resonance == 0.0);
+    CHECK(parsed_instrument(tune_text("cutoff 800\n")).resonance == 0.0);
     // There is no high-pass unless the file gives one, with a cutoff or
     // without, and a high-pass brings no low-pass with it.
-    CHECK(!tune.highpass);
-    CHECK(!parsed(tune_text("cutoff 800\n")).highpass);
-    CHECK(!parsed(tune_text("highpass 200\n")).cutoff);
+    CHECK(!tune.instruments[0].highpass);
+    CHECK(!parsed_instrument(tune_text("cutoff 800\n")).highpass);
+    CHECK(!parsed_instrument(tune_text("highpass 200\n")).cutoff);
 
     // An instrument may have no notes at all.
-    CHECK(parsed(tune_text("")).notes.empty());
+    CHECK(parsed_instrument(tune_text("")).notes.empty());
 }
 
 void test_layout_is_free() {
@@ -137,23 +148,23 @@ void test_layout_is_free() {
                              "bars 1");
     CHECK(tune.tempo == 150.0);
     CHECK(tune.bars == 1);
-    CHECK(tune.notes.size() == 1);
-    CHECK(!tune.notes.empty() && tune.notes[0].pitch == 73);
+    CHECK(tune.instruments[0].notes.size() == 1);
+    CHECK(!tune.instruments[0].notes.empty() && tune.instruments[0].notes[0].pitch == 73);
 
     // Tempo and bars may come after the instrument, and in either order.
     const Tune late = parsed("minisynth 1\ninstrument\nnote 700 68 C4 1\nend\nbars 2\ntempo 60.5\n");
     CHECK(late.tempo == 60.5);
     CHECK(late.bars == 2);
-    CHECK(late.notes.size() == 1);
+    CHECK(late.instruments[0].notes.size() == 1);
 }
 
 void test_notes_come_out_in_playing_order() {
     const Tune tune = parsed(tune_text("note 192 96 E4 0.3\nnote 0 96 C4 0.1\nnote 96 96 D4 0.2\n"));
-    CHECK(tune.notes.size() == 3);
-    if (tune.notes.size() != 3) return;
-    CHECK(tune.notes[0].pitch == 60 && tune.notes[0].velocity == 0.1);
-    CHECK(tune.notes[1].pitch == 62 && tune.notes[1].velocity == 0.2);
-    CHECK(tune.notes[2].pitch == 64 && tune.notes[2].velocity == 0.3);
+    CHECK(tune.instruments[0].notes.size() == 3);
+    if (tune.instruments[0].notes.size() != 3) return;
+    CHECK(tune.instruments[0].notes[0].pitch == 60 && tune.instruments[0].notes[0].velocity == 0.1);
+    CHECK(tune.instruments[0].notes[1].pitch == 62 && tune.instruments[0].notes[1].velocity == 0.2);
+    CHECK(tune.instruments[0].notes[2].pitch == 64 && tune.instruments[0].notes[2].velocity == 0.3);
 }
 
 void test_limits_of_the_values() {
@@ -161,22 +172,22 @@ void test_limits_of_the_values() {
     CHECK(parsed(tune_text("", "400")).tempo == 400.0);
     CHECK(parsed(tune_text("", "120", "1")).bars == 1);
     CHECK(parsed(tune_text("", "120", "64")).bars == 64);
-    CHECK(parsed(tune_text("amp_attack 0.001\n")).amp_attack == 0.001);
-    CHECK(parsed(tune_text("amp_attack 5\n")).amp_attack == 5.0);
-    CHECK(parsed(tune_text("amp_release 0.001\n")).amp_release == 0.001);
-    CHECK(parsed(tune_text("amp_release 5\n")).amp_release == 5.0);
-    CHECK(parsed(tune_text("cutoff 20\n")).cutoff == 20.0);
-    CHECK(parsed(tune_text("cutoff 18000\n")).cutoff == 18000.0);
-    CHECK(parsed(tune_text("cutoff 800\nresonance 0\n")).resonance == 0.0);
-    CHECK(parsed(tune_text("cutoff 800\nresonance 1\n")).resonance == 1.0);
-    CHECK(parsed(tune_text("highpass 20\n")).highpass == 20.0);
-    CHECK(parsed(tune_text("highpass 18000\n")).highpass == 18000.0);
+    CHECK(parsed_instrument(tune_text("amp_attack 0.001\n")).amp_attack == 0.001);
+    CHECK(parsed_instrument(tune_text("amp_attack 5\n")).amp_attack == 5.0);
+    CHECK(parsed_instrument(tune_text("amp_release 0.001\n")).amp_release == 0.001);
+    CHECK(parsed_instrument(tune_text("amp_release 5\n")).amp_release == 5.0);
+    CHECK(parsed_instrument(tune_text("cutoff 20\n")).cutoff == 20.0);
+    CHECK(parsed_instrument(tune_text("cutoff 18000\n")).cutoff == 18000.0);
+    CHECK(parsed_instrument(tune_text("cutoff 800\nresonance 0\n")).resonance == 0.0);
+    CHECK(parsed_instrument(tune_text("cutoff 800\nresonance 1\n")).resonance == 1.0);
+    CHECK(parsed_instrument(tune_text("highpass 20\n")).highpass == 20.0);
+    CHECK(parsed_instrument(tune_text("highpass 18000\n")).highpass == 18000.0);
     // The high-pass may be above the low-pass, though little is then left.
     const Tune crossed = parsed(tune_text("cutoff 200\nhighpass 4000.5\n"));
-    CHECK(crossed.cutoff == 200.0 && crossed.highpass == 4000.5);
+    CHECK(crossed.instruments[0].cutoff == 200.0 && crossed.instruments[0].highpass == 4000.5);
     // The two may come in either order.
     const Tune swapped = parsed(tune_text("resonance 0.75\nnote 0 96 C4 0.8\ncutoff 440\n"));
-    CHECK(swapped.resonance == 0.75 && swapped.cutoff == 440.0);
+    CHECK(swapped.instruments[0].resonance == 0.75 && swapped.instruments[0].cutoff == 440.0);
 
     // The delay, before the instrument or after it.
     const Tune echoed = parsed("minisynth 1\ntempo 120\ndelay 0.375 0.45\nbars 2\ninstrument\nend\n");
@@ -194,11 +205,11 @@ void test_limits_of_the_values() {
     CHECK(both.reverb == 10.0 && both.delay);
     CHECK(parsed(tune_text("") + "reverb 0.2\n").reverb == 0.2);
 
-    const Tune tune = parsed(tune_text("note 0 1 C0 0\nnote 1 767 B9 1\n"));
-    CHECK(tune.notes.size() == 2);
-    if (tune.notes.size() != 2) return;
-    CHECK(tune.notes[0].length == 1 && tune.notes[0].pitch == 12 && tune.notes[0].velocity == 0.0);
-    CHECK(tune.notes[1].length == 767 && tune.notes[1].pitch == 131 && tune.notes[1].velocity == 1.0);
+    const std::vector<TuneNote> notes = parsed_instrument(tune_text("note 0 1 C0 0\nnote 1 767 B9 1\n")).notes;
+    CHECK(notes.size() == 2);
+    if (notes.size() != 2) return;
+    CHECK(notes[0].length == 1 && notes[0].pitch == 12 && notes[0].velocity == 0.0);
+    CHECK(notes[1].length == 767 && notes[1].pitch == 131 && notes[1].velocity == 1.0);
 }
 
 void test_first_line_must_be_the_format() {
@@ -226,14 +237,16 @@ void test_a_byte_order_mark_at_the_start_is_skipped() {
     const Tune plain = parsed(text);
     for (const std::string& marked : {mark + text, mark + windows}) {
         const Tune tune = parsed(marked);
-        CHECK(tune.tempo == plain.tempo && tune.bars == plain.bars && tune.amp_release == 0.1);
-        CHECK(tune.notes.size() == 2);
-        if (tune.notes.size() != 2) continue;
+        CHECK(tune.tempo == plain.tempo && tune.bars == plain.bars && tune.instruments[0].amp_release == 0.1);
+        const std::vector<TuneNote>& notes = tune.instruments[0].notes;
+        const std::vector<TuneNote>& plain_notes = plain.instruments[0].notes;
+        CHECK(notes.size() == 2);
+        if (notes.size() != 2) continue;
         for (std::size_t k = 0; k < 2; ++k) {
-            CHECK(tune.notes[k].start == plain.notes[k].start && tune.notes[k].pitch == plain.notes[k].pitch &&
-                  tune.notes[k].length == plain.notes[k].length &&
-                  tune.notes[k].velocity == plain.notes[k].velocity &&
-                  tune.notes[k].line == plain.notes[k].line);
+            CHECK(notes[k].start == plain_notes[k].start && notes[k].pitch == plain_notes[k].pitch &&
+                  notes[k].length == plain_notes[k].length &&
+                  notes[k].velocity == plain_notes[k].velocity &&
+                  notes[k].line == plain_notes[k].line);
         }
     }
 
@@ -315,8 +328,6 @@ void test_bad_lines_are_refused_with_their_line_number() {
     check_refused("minisynth 1\ninstrument 1\n", "line 2: ", "\"instrument\" stands alone");
     check_refused(tune_text("end now\n"), "line 5: ", "\"end\" stands alone");
     check_refused(tune_text("instrument\n"), "line 5: ", "the instrument that begins on line 4 has no \"end\" yet");
-    check_refused(tune_text("") + "instrument\nend\n", "line 6: ",
-                  "there is already an instrument on line 4");
 
     // The six knobs that are built.
     for (const char* bad : {"Saw", "sin", "noise", "0", "saw,"}) {
@@ -366,7 +377,8 @@ void test_bad_lines_are_refused_with_their_line_number() {
     // A tune with no cutoff is not filtered, so it can have no resonance:
     // not even one of 0.
     check_refused(tune_text("osc1_wave saw\nresonance 0.3\nnote 0 96 C4 0.8\n"), "line 6: ",
-                  "\"resonance\" needs a \"cutoff\" line: a tune without one is not filtered");
+                  "\"resonance\" needs a \"cutoff\" line in the same instrument: one without a cutoff "
+                  "is not filtered");
     check_refused(tune_text("resonance 0\n"), "line 5: ", "\"resonance\" needs a \"cutoff\" line");
     check_refused(tune_text("amp_release 0.1\nnote 0 96 C4 0.8\namp_release 0.1\n"), "line 7: ",
                   "\"amp_release\" is already given on line 5");
@@ -424,24 +436,24 @@ void test_what_is_missing_is_refused() {
 void test_a_note_may_run_past_the_end_of_the_loop() {
     // It keeps the length it was written with. The loop is 768 ticks.
     const Tune tune = parsed(tune_text("note 0 96 C4 0.8\nnote 672 97 C4 0.8\nnote 767 5000 E4 0.8\n"));
-    CHECK(tune.notes.size() == 3);
-    if (tune.notes.size() == 3) {
-        CHECK(!runs_past_loop(tune, tune.notes[0]));
-        CHECK(tune.notes[1].length == 97 && runs_past_loop(tune, tune.notes[1]));
-        CHECK(tune.notes[2].length == 5000 && runs_past_loop(tune, tune.notes[2]));
+    CHECK(tune.instruments[0].notes.size() == 3);
+    if (tune.instruments[0].notes.size() == 3) {
+        CHECK(!runs_past_loop(tune, tune.instruments[0].notes[0]));
+        CHECK(tune.instruments[0].notes[1].length == 97 && runs_past_loop(tune, tune.instruments[0].notes[1]));
+        CHECK(tune.instruments[0].notes[2].length == 5000 && runs_past_loop(tune, tune.instruments[0].notes[2]));
     }
     // One that ends exactly with the loop does not run past it.
     const Tune exact = parsed(tune_text("note 672 96 C4 0.8\nnote 0 768 E4 0.1\n"));
-    CHECK(exact.notes.size() == 2);
-    for (const TuneNote& note : exact.notes) CHECK(!runs_past_loop(exact, note));
+    CHECK(exact.instruments[0].notes.size() == 2);
+    for (const TuneNote& note : exact.instruments[0].notes) CHECK(!runs_past_loop(exact, note));
     // A length far too large to be ticks is still only a long note.
     const Tune huge = parsed(tune_text("note 0 4294967297 C4 0.8\nnote 5 99999999999999999999999 D4 0.1\n"));
-    CHECK(huge.notes.size() == 2);
-    for (const TuneNote& note : huge.notes) CHECK(runs_past_loop(huge, note));
+    CHECK(huge.instruments[0].notes.size() == 2);
+    for (const TuneNote& note : huge.instruments[0].notes) CHECK(runs_past_loop(huge, note));
 }
 
 void test_a_note_must_start_inside_the_loop() {
-    CHECK(parsed(tune_text("note 767 1 C4 0.8\n")).notes.size() == 1);
+    CHECK(parsed_instrument(tune_text("note 767 1 C4 0.8\n")).notes.size() == 1);
     check_refused(tune_text("note 0 96 C4 0.8\nnote 768 1 C4 0.8\n"), "line 6: ",
                   "the note starts at or after the end of the loop, which is at tick 768 (2 bars)");
     check_refused(tune_text("note 900 96 C4 0.8\n"), "line 5: ", "starts at or after the end of the loop");
@@ -467,23 +479,24 @@ std::string chord_lines(int count, int start, int length) {
 
 void test_notes_may_sound_together() {
     // A chord: three notes on one tick. They come out by start, then pitch.
-    const Tune chord = parsed(tune_text("note 384 384 G4 0.9\nnote 0 96 C4 0.8\nnote 384 384 C4 0.7\n"
-                                        "note 384 384 E4 0.6\n"));
-    CHECK(chord.notes.size() == 4);
-    if (chord.notes.size() == 4) {
-        CHECK(chord.notes[0].start == 0 && chord.notes[0].pitch == 60);
-        CHECK(chord.notes[1].start == 384 && chord.notes[1].pitch == 60 && chord.notes[1].velocity == 0.7);
-        CHECK(chord.notes[2].start == 384 && chord.notes[2].pitch == 64 && chord.notes[2].velocity == 0.6);
-        CHECK(chord.notes[3].start == 384 && chord.notes[3].pitch == 67 && chord.notes[3].velocity == 0.9);
-        CHECK(chord.notes[0].line == 6 && chord.notes[1].line == 7 && chord.notes[2].line == 8 &&
-              chord.notes[3].line == 5);
+    const std::vector<TuneNote> chord =
+        parsed_instrument(tune_text("note 384 384 G4 0.9\nnote 0 96 C4 0.8\nnote 384 384 C4 0.7\n"
+                                    "note 384 384 E4 0.6\n"))
+            .notes;
+    CHECK(chord.size() == 4);
+    if (chord.size() == 4) {
+        CHECK(chord[0].start == 0 && chord[0].pitch == 60);
+        CHECK(chord[1].start == 384 && chord[1].pitch == 60 && chord[1].velocity == 0.7);
+        CHECK(chord[2].start == 384 && chord[2].pitch == 64 && chord[2].velocity == 0.6);
+        CHECK(chord[3].start == 384 && chord[3].pitch == 67 && chord[3].velocity == 0.9);
+        CHECK(chord[0].line == 6 && chord[1].line == 7 && chord[2].line == 8 && chord[3].line == 5);
     }
 
     // A note may also start while another is sounding, or lie inside one.
-    CHECK(parsed(tune_text("note 0 96 C4 0.8\nnote 95 96 E4 0.8\n")).notes.size() == 2);
-    CHECK(parsed(tune_text("note 0 384 C4 0.8\nnote 96 24 E4 0.8\nnote 200 24 G4 0.8\n")).notes.size() == 3);
+    CHECK(parsed_instrument(tune_text("note 0 96 C4 0.8\nnote 95 96 E4 0.8\n")).notes.size() == 2);
+    CHECK(parsed_instrument(tune_text("note 0 384 C4 0.8\nnote 96 24 E4 0.8\nnote 200 24 G4 0.8\n")).notes.size() == 3);
     // The same note twice is two notes.
-    CHECK(parsed(tune_text("note 0 96 C4 0.4\nnote 0 96 C4 0.4\n")).notes.size() == 2);
+    CHECK(parsed_instrument(tune_text("note 0 96 C4 0.4\nnote 0 96 C4 0.4\n")).notes.size() == 2);
 }
 
 // --- Playing a tune ---
@@ -538,12 +551,13 @@ void test_only_16_notes_may_sound_at_once() {
 
     // A tune that was not read from a file has no line to name.
     Tune tune;
-    tune.amp_release = 0.001;
-    for (int k = 0; k < 17; ++k) tune.notes.push_back({0, 96, 48 + k, 0.05});
+    tune.instruments.resize(1);
+    tune.instruments[0].amp_release = 0.001;
+    for (int k = 0; k < 17; ++k) tune.instruments[0].notes.push_back({0, 96, 48 + k, 0.05});
     std::string error;
     CHECK(!can_play(tune, error));
     CHECK(error.find("this is the 17th note sounding at once") == 0);
-    tune.notes.pop_back();
+    tune.instruments[0].notes.pop_back();
     CHECK(can_play(tune, error));
 }
 
@@ -597,9 +611,10 @@ Tune one_bar_of(Wave wave, double tempo = 120.0) {
     Tune tune;
     tune.tempo = tempo;
     tune.bars = 1;
-    tune.osc1_wave = wave;
-    tune.amp_attack = 0.005;
-    tune.amp_release = 0.001;  // 48 samples
+    tune.instruments.resize(1);
+    tune.instruments[0].osc1_wave = wave;
+    tune.instruments[0].amp_attack = 0.005;
+    tune.instruments[0].amp_release = 0.001;  // 48 samples
     return tune;
 }
 
@@ -659,8 +674,8 @@ void test_the_last_release_rings_out_past_the_loop() {
              Case{288, 5000, 0.25, 96000 + 12000}, // cut off at the end of the loop
          }) {
         Tune tune = one_bar_of(Wave::Sine);
-        tune.amp_release = c.release;
-        tune.notes.push_back({c.start, c.length, 69, 0.5});
+        tune.instruments[0].amp_release = c.release;
+        tune.instruments[0].notes.push_back({c.start, c.length, 69, 0.5});
         const std::vector<float> samples = render_tune(tune);
         CHECK(samples.size() == c.samples);
         if (c.samples > 96000 && samples.size() == c.samples) {
@@ -674,7 +689,7 @@ void test_the_last_release_rings_out_past_the_loop() {
 void test_each_note_sounds_at_its_pitch_in_its_place(Wave wave, double level_of_height) {
     Tune tune = one_bar_of(wave);
     const int pitches[] = {60, 64, 67, 72};  // C4 E4 G4 C5
-    for (int k = 0; k < 4; ++k) tune.notes.push_back({96 * k, 96, pitches[k], 0.5});
+    for (int k = 0; k < 4; ++k) tune.instruments[0].notes.push_back({96 * k, 96, pitches[k], 0.5});
 
     const std::vector<float> samples = render_tune(tune);
     CHECK(samples.size() == 96048);
@@ -690,8 +705,8 @@ void test_each_note_sounds_at_its_pitch_in_its_place(Wave wave, double level_of_
 
 void test_gaps_are_silent() {
     Tune tune = one_bar_of(Wave::Saw);
-    tune.notes.push_back({48, 48, 69, 0.8});   // samples 12000 to 24000, then 48 of release
-    tune.notes.push_back({240, 24, 57, 0.8});  // samples 60000 to 66000, then 48 of release
+    tune.instruments[0].notes.push_back({48, 48, 69, 0.8});   // samples 12000 to 24000, then 48 of release
+    tune.instruments[0].notes.push_back({240, 24, 57, 0.8});  // samples 60000 to 66000, then 48 of release
 
     const std::vector<float> samples = render_tune(tune);
     CHECK(samples.size() == 96000);
@@ -710,7 +725,7 @@ void test_gaps_are_silent() {
 void test_velocity_is_the_height_of_the_note() {
     Tune tune = one_bar_of(Wave::Sine);
     const double velocities[] = {0.25, 1.0, 0.0, 0.6};
-    for (int k = 0; k < 4; ++k) tune.notes.push_back({96 * k, 96, 69, velocities[k]});
+    for (int k = 0; k < 4; ++k) tune.instruments[0].notes.push_back({96 * k, 96, 69, velocities[k]});
 
     const std::vector<float> samples = render_tune(tune);
     CHECK(samples.size() == 96048);
@@ -761,9 +776,9 @@ void test_a_note_is_its_wave_with_attack_hold_and_release(Wave wave) {
              Case{0.3, 0.0125, 100},
          }) {
         Tune tune = one_bar_of(wave);
-        tune.amp_attack = c.attack;
-        tune.amp_release = c.release;
-        tune.notes.push_back({0, c.length, 61, 0.7});
+        tune.instruments[0].amp_attack = c.attack;
+        tune.instruments[0].amp_release = c.release;
+        tune.instruments[0].notes.push_back({0, c.length, 61, 0.7});
 
         const std::vector<float> samples = render_tune(tune);
         const auto held = static_cast<std::size_t>(250 * c.length);
@@ -787,8 +802,8 @@ void test_a_note_is_its_wave_with_attack_hold_and_release(Wave wave) {
 // The note is A4 at 0.8 for 24000 samples with 4800 samples of release.
 void test_release_is_a_straight_fall_after_the_notes_length() {
     Tune tune = one_bar_of(Wave::Square);
-    tune.amp_release = 0.1;
-    tune.notes.push_back({0, 96, 69, 0.8});
+    tune.instruments[0].amp_release = 0.1;
+    tune.instruments[0].notes.push_back({0, 96, 69, 0.8});
 
     const std::vector<float> samples = render_tune(tune);
     CHECK(samples.size() == 96000);
@@ -829,10 +844,10 @@ double largest_step(const std::vector<float>& samples, std::size_t from, std::si
 // step of up to its height.
 void test_no_click_where_notes_meet_or_end() {
     Tune tune = one_bar_of(Wave::Sine);
-    tune.amp_attack = 0.001;
+    tune.instruments[0].amp_attack = 0.001;
     const int pitches[] = {76, 67, 74, 60};  // E5 G4 D5 C4
-    for (int k = 0; k < 3; ++k) tune.notes.push_back({96 * k, 96, pitches[k], 1.0});
-    tune.notes.push_back({288, 50, pitches[3], 1.0});  // ends in the open, at sample 84500
+    for (int k = 0; k < 3; ++k) tune.instruments[0].notes.push_back({96 * k, 96, pitches[k], 1.0});
+    tune.instruments[0].notes.push_back({288, 50, pitches[3], 1.0});  // ends in the open, at sample 84500
 
     const std::vector<float> samples = render_tune(tune);
     CHECK(samples.size() == 96000);
@@ -849,9 +864,9 @@ void test_no_click_where_notes_meet_or_end() {
 
 void test_every_note_gets_the_attack() {
     Tune tune = one_bar_of(Wave::Sine);
-    tune.amp_attack = 0.1;  // 4800 samples
-    tune.notes.push_back({0, 96, 69, 0.8});
-    tune.notes.push_back({192, 96, 81, 0.4});
+    tune.instruments[0].amp_attack = 0.1;  // 4800 samples
+    tune.instruments[0].notes.push_back({0, 96, 69, 0.8});
+    tune.instruments[0].notes.push_back({192, 96, 81, 0.4});
 
     const std::vector<float> samples = render_tune(tune);
     CHECK(samples.size() == 96000);
@@ -877,10 +892,10 @@ void test_every_note_gets_the_attack() {
 // pitch that was not asked for is not.
 void test_a_chord_holds_all_its_notes() {
     Tune tune = one_bar_of(Wave::Sine);
-    tune.notes.push_back({0, 192, 60, 0.3});   // C4
-    tune.notes.push_back({0, 192, 64, 0.2});   // E4
-    tune.notes.push_back({0, 192, 67, 0.25});  // G4
-    tune.notes.push_back({288, 96, 67, 0.5});  // a single G4 afterwards
+    tune.instruments[0].notes.push_back({0, 192, 60, 0.3});   // C4
+    tune.instruments[0].notes.push_back({0, 192, 64, 0.2});   // E4
+    tune.instruments[0].notes.push_back({0, 192, 67, 0.25});  // G4
+    tune.instruments[0].notes.push_back({288, 96, 67, 0.5});  // a single G4 afterwards
 
     const std::vector<float> samples = render_tune(tune);
     CHECK(samples.size() == 96048);
@@ -906,21 +921,21 @@ void test_a_chord_holds_all_its_notes() {
 // added up, sample for sample.
 void test_notes_together_are_each_alone_added_up(Wave wave, double tempo) {
     Tune tune = one_bar_of(wave, tempo);
-    tune.amp_attack = 0.03;
-    tune.amp_release = 0.2;
-    tune.notes.push_back({0, 192, 60, 0.3});
-    tune.notes.push_back({96, 48, 64, 0.2});    // inside the first
-    tune.notes.push_back({96, 200, 67, 0.25});  // starts with the second, outlasts the first
-    tune.notes.push_back({288, 96, 55, 0.15});  // starts 8 ticks before the third ends
-    tune.notes.push_back({300, 84, 72, 0.4});   // starts in the release of the third
-    tune.notes.push_back({300, 84, 72, 0.4});   // the same note twice
+    tune.instruments[0].amp_attack = 0.03;
+    tune.instruments[0].amp_release = 0.2;
+    tune.instruments[0].notes.push_back({0, 192, 60, 0.3});
+    tune.instruments[0].notes.push_back({96, 48, 64, 0.2});    // inside the first
+    tune.instruments[0].notes.push_back({96, 200, 67, 0.25});  // starts with the second, outlasts the first
+    tune.instruments[0].notes.push_back({288, 96, 55, 0.15});  // starts 8 ticks before the third ends
+    tune.instruments[0].notes.push_back({300, 84, 72, 0.4});   // starts in the release of the third
+    tune.instruments[0].notes.push_back({300, 84, 72, 0.4});   // the same note twice
 
     const std::vector<float> together = render_tune(tune);
     CHECK(together.size() == loop_samples(tune) + 9600);  // the last three end with the loop
     std::vector<float> added(together.size(), 0.0f);
-    for (const TuneNote& note : tune.notes) {
+    for (const TuneNote& note : tune.instruments[0].notes) {
         Tune alone = tune;
-        alone.notes = {note};
+        alone.instruments[0].notes = {note};
         const std::vector<float> samples = render_tune(alone);
         CHECK(samples.size() <= added.size());
         if (samples.size() > added.size()) return;
@@ -943,7 +958,7 @@ void test_the_order_in_the_file_does_not_change_the_sound() {
 // stand 2.4 tall.
 void test_a_chord_can_be_taller_than_full_scale() {
     Tune tune = one_bar_of(Wave::Square);
-    for (int k = 0; k < 3; ++k) tune.notes.push_back({0, 96, 69, 0.8});
+    for (int k = 0; k < 3; ++k) tune.instruments[0].notes.push_back({0, 96, 69, 0.8});
     const std::vector<float> samples = render_tune(tune);
     CHECK(std::fabs(peak_between(samples, 0, samples.size()) - 2.4) <= 1e-6);
 }
@@ -951,7 +966,7 @@ void test_a_chord_can_be_taller_than_full_scale() {
 // The tune with only the note at `index`.
 std::vector<float> render_alone(const Tune& tune, std::size_t index) {
     Tune alone = tune;
-    alone.notes = {tune.notes[index]};
+    alone.instruments[0].notes = {tune.instruments[0].notes[index]};
     return render_tune(alone);
 }
 
@@ -959,7 +974,7 @@ std::vector<float> render_alone(const Tune& tune, std::size_t index) {
 bool is_each_alone_added_up(const Tune& tune) {
     const std::vector<float> together = render_tune(tune);
     std::vector<float> added(together.size(), 0.0f);
-    for (std::size_t k = 0; k < tune.notes.size(); ++k) {
+    for (std::size_t k = 0; k < tune.instruments[0].notes.size(); ++k) {
         const std::vector<float> samples = render_alone(tune, k);
         if (samples.size() > added.size()) return false;
         for (std::size_t n = 0; n < samples.size(); ++n) added[n] += samples[n];
@@ -973,13 +988,13 @@ bool is_each_alone_added_up(const Tune& tune) {
 // second stops it instead, over the 240 samples of the 5 ms attack. At 120
 // beats per minute the two A3s are in step, at 97 they are not.
 void test_a_repeated_note_stops_the_release_of_the_one_before(Tune tune) {
-    tune.amp_attack = 0.005;
-    tune.amp_release = 0.3;
-    tune.notes.push_back({0, 96, 57, 0.8});
-    tune.notes.push_back({96, 96, 57, 0.8});
+    tune.instruments[0].amp_attack = 0.005;
+    tune.instruments[0].amp_release = 0.3;
+    tune.instruments[0].notes.push_back({0, 96, 57, 0.8});
+    tune.instruments[0].notes.push_back({96, 96, 57, 0.8});
 
-    const Sounding first = sounding(tune, tune.notes[0]);
-    const Sounding second = sounding(tune, tune.notes[1]);
+    const Sounding first = sounding(tune, tune.instruments[0], tune.instruments[0].notes[0]);
+    const Sounding second = sounding(tune, tune.instruments[0], tune.instruments[0].notes[1]);
     const std::size_t begin = second.begin;
     CHECK(first.release == begin);
     CHECK(first.stopped && *first.stopped == begin);
@@ -1017,9 +1032,9 @@ void test_a_repeated_note_stops_the_release_of_the_one_before(Tune tune) {
 // taller than one, where they were up to 1.6.
 void test_a_repeated_note_is_no_taller_than_one(Wave wave, double tempo, double attack) {
     Tune tune = one_bar_of(wave, tempo);
-    tune.amp_attack = attack;
-    tune.amp_release = 0.3;
-    for (int k = 0; k < 4; ++k) tune.notes.push_back({96 * k, 96, 57, 0.8});
+    tune.instruments[0].amp_attack = attack;
+    tune.instruments[0].amp_release = 0.3;
+    for (int k = 0; k < 4; ++k) tune.instruments[0].notes.push_back({96 * k, 96, 57, 0.8});
     const std::vector<float> samples = render_tune(tune);
     CHECK(peak_between(samples, 0, samples.size()) <= 0.8 + 1e-6);
     CHECK(peak_between(samples, 0, samples.size()) >= 0.75);
@@ -1035,12 +1050,12 @@ void test_no_click_where_a_repeated_note_stops_the_one_before() {
     };
     for (const Case& c : {Case{0.005, 240}, Case{0.001, 48}, Case{0.05, 240}}) {
         Tune tune = one_bar_of(Wave::Sine, 90.0);
-        tune.amp_attack = c.attack;
-        tune.amp_release = 0.3;
-        tune.notes.push_back({0, 96, 57, 0.8});
-        tune.notes.push_back({96, 96, 57, 0.8});
-        const std::size_t begin = sounding(tune, tune.notes[1]).begin;
-        CHECK(sounding(tune, tune.notes[0]).end == begin + c.stop);
+        tune.instruments[0].amp_attack = c.attack;
+        tune.instruments[0].amp_release = 0.3;
+        tune.instruments[0].notes.push_back({0, 96, 57, 0.8});
+        tune.instruments[0].notes.push_back({96, 96, 57, 0.8});
+        const std::size_t begin = sounding(tune, tune.instruments[0], tune.instruments[0].notes[1]).begin;
+        CHECK(sounding(tune, tune.instruments[0], tune.instruments[0].notes[0]).end == begin + c.stop);
 
         const std::vector<float> samples = render_tune(tune);
         CHECK(std::fabs(samples[begin - 1]) > 0.5);
@@ -1055,12 +1070,14 @@ void test_no_click_where_a_repeated_note_stops_the_one_before() {
 
 void test_which_note_a_repeat_stops() {
     Tune tune = one_bar_of(Wave::Saw);
-    tune.amp_attack = 0.005;
-    tune.amp_release = 0.3;  // 14400 samples, 57.6 ticks
-    const auto stopped_at = [&tune](std::size_t index) { return sounding(tune, tune.notes[index]).stopped; };
+    tune.instruments[0].amp_attack = 0.005;
+    tune.instruments[0].amp_release = 0.3;  // 14400 samples, 57.6 ticks
+    const auto stopped_at = [&tune](std::size_t index) {
+        return sounding(tune, tune.instruments[0], tune.instruments[0].notes[index]).stopped;
+    };
 
     // Three in a row: each is stopped by the next, and the last rings out.
-    tune.notes = {{0, 96, 57, 0.4}, {96, 96, 57, 0.4}, {192, 96, 57, 0.4}};
+    tune.instruments[0].notes = {{0, 96, 57, 0.4}, {96, 96, 57, 0.4}, {192, 96, 57, 0.4}};
     CHECK(stopped_at(0) && *stopped_at(0) == 24000);
     CHECK(stopped_at(1) && *stopped_at(1) == 48000);
     CHECK(!stopped_at(2));
@@ -1068,41 +1085,41 @@ void test_which_note_a_repeat_stops() {
 
     // Partway through the release, by the first repeat of two, and with a
     // velocity of its own.
-    tune.notes = {{0, 96, 57, 0.4}, {126, 20, 57, 0.7}, {116, 20, 57, 0.2}};
+    tune.instruments[0].notes = {{0, 96, 57, 0.4}, {126, 20, 57, 0.7}, {116, 20, 57, 0.2}};
     CHECK(stopped_at(0) && *stopped_at(0) == 29000);
-    CHECK(sounding(tune, tune.notes[0]).end == 29240);
+    CHECK(sounding(tune, tune.instruments[0], tune.instruments[0].notes[0]).end == 29240);
 
     // A note of another pitch stops nothing, and nor does a repeat once the
     // release is over: on tick 154 it is, on tick 153 it has 150 samples left,
     // fewer than the stop would take.
-    tune.notes = {{0, 96, 57, 0.4}, {96, 96, 58, 0.4}, {120, 96, 69, 0.4}, {154, 20, 57, 0.4}};
+    tune.instruments[0].notes = {{0, 96, 57, 0.4}, {96, 96, 58, 0.4}, {120, 96, 69, 0.4}, {154, 20, 57, 0.4}};
     for (std::size_t k = 0; k < 4; ++k) CHECK(!stopped_at(k));
     CHECK(is_each_alone_added_up(tune));
-    tune.notes.back().start = 153;
+    tune.instruments[0].notes.back().start = 153;
     CHECK(!stopped_at(0));
     CHECK(is_each_alone_added_up(tune));
     // On tick 152 it has 400 left and is stopped, 160 samples sooner.
-    tune.notes.back().start = 152;
+    tune.instruments[0].notes.back().start = 152;
     CHECK(stopped_at(0) && *stopped_at(0) == 38000);
-    CHECK(sounding(tune, tune.notes[0]).end == 38240);
+    CHECK(sounding(tune, tune.instruments[0], tune.instruments[0].notes[0]).end == 38240);
     CHECK(!is_each_alone_added_up(tune));
 
     // A note that is still held is not stopped: one that starts a tick
     // before the first ends, one inside it, and the same note twice.
-    tune.notes = {{0, 96, 57, 0.4}, {95, 96, 57, 0.4}};
+    tune.instruments[0].notes = {{0, 96, 57, 0.4}, {95, 96, 57, 0.4}};
     CHECK(!stopped_at(0) && !stopped_at(1));
     CHECK(is_each_alone_added_up(tune));
-    tune.notes = {{0, 192, 57, 0.4}, {48, 24, 57, 0.4}, {100, 96, 57, 0.4}, {100, 96, 57, 0.4}};
+    tune.instruments[0].notes = {{0, 192, 57, 0.4}, {48, 24, 57, 0.4}, {100, 96, 57, 0.4}, {100, 96, 57, 0.4}};
     CHECK(!stopped_at(0));
     CHECK(stopped_at(1) && *stopped_at(1) == 25000);  // the one inside is, by the two after it
     CHECK(!stopped_at(2) && !stopped_at(3));
 
     // The stop takes the attack time when that is under 5 ms, so a release
     // as short is left alone.
-    tune.amp_attack = 0.001;
-    tune.notes = {{0, 96, 57, 0.4}, {96, 96, 57, 0.4}};
-    CHECK(sounding(tune, tune.notes[0]).end == 24048);
-    tune.amp_release = 0.001;
+    tune.instruments[0].amp_attack = 0.001;
+    tune.instruments[0].notes = {{0, 96, 57, 0.4}, {96, 96, 57, 0.4}};
+    CHECK(sounding(tune, tune.instruments[0], tune.instruments[0].notes[0]).end == 24048);
+    tune.instruments[0].amp_release = 0.001;
     CHECK(!stopped_at(0));
     CHECK(is_each_alone_added_up(tune));
 }
@@ -1111,9 +1128,9 @@ void test_which_note_a_repeat_stops() {
 // other as it was.
 void test_a_repeated_filtered_note_stops_the_one_before() {
     Tune tune = one_bar_of(Wave::Square, 97.0);
-    tune.cutoff = 900.0;
-    tune.resonance = 0.4;
-    tune.highpass = 150.0;
+    tune.instruments[0].cutoff = 900.0;
+    tune.instruments[0].resonance = 0.4;
+    tune.instruments[0].highpass = 150.0;
     test_a_repeated_note_stops_the_release_of_the_one_before(tune);
 }
 
@@ -1121,17 +1138,17 @@ void test_a_repeated_filtered_note_stops_the_one_before() {
 // end with it: held to the end of the loop, then released.
 void test_a_note_past_the_loop_end_is_cut_off_there(Wave wave, double tempo) {
     Tune past = one_bar_of(wave, tempo);
-    past.amp_attack = 0.02;
-    past.amp_release = 0.05;  // 2400 samples
-    past.notes.push_back({0, 96, 60, 0.5});
-    past.notes.push_back({200, 185, 64, 0.3});         // one tick too long
-    past.notes.push_back({288, 5000, 69, 0.4});        // far too long
-    past.notes.push_back({383, 1000000000, 72, 0.2});  // starts on the last tick
+    past.instruments[0].amp_attack = 0.02;
+    past.instruments[0].amp_release = 0.05;  // 2400 samples
+    past.instruments[0].notes.push_back({0, 96, 60, 0.5});
+    past.instruments[0].notes.push_back({200, 185, 64, 0.3});         // one tick too long
+    past.instruments[0].notes.push_back({288, 5000, 69, 0.4});        // far too long
+    past.instruments[0].notes.push_back({383, 1000000000, 72, 0.2});  // starts on the last tick
 
     Tune exact = past;
-    exact.notes[1].length = 184;
-    exact.notes[2].length = 96;
-    exact.notes[3].length = 1;
+    exact.instruments[0].notes[1].length = 184;
+    exact.instruments[0].notes[2].length = 96;
+    exact.instruments[0].notes[3].length = 1;
 
     const std::vector<float> samples = render_tune(past);
     CHECK(samples == render_tune(exact));
@@ -1139,18 +1156,18 @@ void test_a_note_past_the_loop_end_is_cut_off_there(Wave wave, double tempo) {
     const std::size_t loop = loop_samples(past);
     CHECK(samples.size() == loop + 2400);
     for (std::size_t k = 1; k < 4; ++k) {
-        CHECK(sounding(past, past.notes[k]).release == loop);
-        CHECK(sounding(past, past.notes[k]).end == loop + 2400);
+        CHECK(sounding(past, past.instruments[0], past.instruments[0].notes[k]).release == loop);
+        CHECK(sounding(past, past.instruments[0], past.instruments[0].notes[k]).end == loop + 2400);
     }
-    CHECK(sounding(past, past.notes[0]).release < loop);
+    CHECK(sounding(past, past.instruments[0], past.instruments[0].notes[0]).release < loop);
 }
 
 // The same on a square, whose flat parts show the level directly. One bar
 // at 120 beats per minute is 96000 samples, and the release is 480.
 void test_a_cut_note_holds_to_the_end_of_the_loop_and_then_releases() {
     Tune tune = one_bar_of(Wave::Square);
-    tune.amp_release = 0.01;
-    tune.notes.push_back({288, 500, 69, 0.8});  // from sample 72000, written to 197000
+    tune.instruments[0].amp_release = 0.01;
+    tune.instruments[0].notes.push_back({288, 500, 69, 0.8});  // from sample 72000, written to 197000
 
     const std::vector<float> samples = render_tune(tune);
     CHECK(samples.size() == 96480);
@@ -1168,7 +1185,7 @@ void test_a_cut_note_holds_to_the_end_of_the_loop_and_then_releases() {
 void test_tempo_sets_where_the_ticks_fall() {
     // At 60 beats per minute everything takes twice as long as at 120.
     Tune slow = one_bar_of(Wave::Sine, 60.0);
-    slow.notes.push_back({96, 96, 69, 0.5});
+    slow.instruments[0].notes.push_back({96, 96, 69, 0.5});
     const std::vector<float> samples = render_tune(slow);
     CHECK(samples.size() == 192000);
     if (samples.size() != 192000) return;
@@ -1182,11 +1199,11 @@ void test_tempo_sets_where_the_ticks_fall() {
     // sample: tick 1 to 226, tick 3 to 677, tick 6 to 1353. Each note is
     // followed by 48 samples of release.
     Tune odd = one_bar_of(Wave::Sine, 133.0);
-    odd.amp_attack = 0.001;
-    odd.notes.push_back({1, 2, 69, 0.5});
-    odd.notes.push_back({3, 3, 69, 0.5});
-    const Sounding first = sounding(odd, odd.notes[0]);
-    const Sounding second = sounding(odd, odd.notes[1]);
+    odd.instruments[0].amp_attack = 0.001;
+    odd.instruments[0].notes.push_back({1, 2, 69, 0.5});
+    odd.instruments[0].notes.push_back({3, 3, 69, 0.5});
+    const Sounding first = sounding(odd, odd.instruments[0], odd.instruments[0].notes[0]);
+    const Sounding second = sounding(odd, odd.instruments[0], odd.instruments[0].notes[1]);
     CHECK(first.begin == 226 && first.release == 677 && first.end == 725);
     CHECK(second.begin == 677 && second.release == 1353 && second.end == 1401);
 
@@ -1198,7 +1215,7 @@ void test_tempo_sets_where_the_ticks_fall() {
     CHECK(uneven[1400] != 0.0f);
     CHECK(silent_between(uneven, 1401, uneven.size()));
     // The second note alone is silent until its first sample, 677.
-    odd.notes.erase(odd.notes.begin());
+    odd.instruments[0].notes.erase(odd.instruments[0].notes.begin());
     const std::vector<float> alone = render_tune(odd);
     CHECK(silent_between(alone, 0, 678));
     CHECK(alone[678] != 0.0f);
@@ -1206,8 +1223,8 @@ void test_tempo_sets_where_the_ticks_fall() {
 
 void test_same_tune_same_samples() {
     Tune tune = one_bar_of(Wave::Triangle, 97.0);
-    tune.amp_release = 0.15;
-    for (int k = 0; k < 8; ++k) tune.notes.push_back({48 * k, 40, 50 + 3 * k, 0.1 * (k + 1)});
+    tune.instruments[0].amp_release = 0.15;
+    for (int k = 0; k < 8; ++k) tune.instruments[0].notes.push_back({48 * k, 40, 50 + 3 * k, 0.1 * (k + 1)});
     CHECK(render_tune(tune) == render_tune(tune));
 }
 
@@ -1218,12 +1235,12 @@ void test_extremes_give_valid_numbers() {
                 // The shortest notes there can be, 75 samples each, at the
                 // lowest and highest pitches, then one long note.
                 Tune tune = one_bar_of(wave, 400.0);
-                tune.amp_attack = attack;
-                tune.amp_release = release;
-                tune.notes.push_back({0, 1, 12, 1.0});
-                tune.notes.push_back({1, 1, 131, 1.0});
-                tune.notes.push_back({2, 1, 69, 0.0});
-                tune.notes.push_back({3, 381, 131, 1.0});
+                tune.instruments[0].amp_attack = attack;
+                tune.instruments[0].amp_release = release;
+                tune.instruments[0].notes.push_back({0, 1, 12, 1.0});
+                tune.instruments[0].notes.push_back({1, 1, 131, 1.0});
+                tune.instruments[0].notes.push_back({2, 1, 69, 0.0});
+                tune.instruments[0].notes.push_back({3, 381, 131, 1.0});
 
                 const std::vector<float> samples = render_tune(tune);
                 CHECK(samples.size() == 28800 + static_cast<std::size_t>(std::lround(release * 48000.0)));
@@ -1249,11 +1266,11 @@ void test_a_filtered_note_is_its_filtered_wave_with_attack_hold_and_release(Wave
                                                                             double resonance) {
     for (double cutoff : {kMinCutoffHz, 300.0, 2500.0, kMaxCutoffHz}) {
         Tune tune = one_bar_of(wave);
-        tune.cutoff = cutoff;
-        tune.resonance = resonance;
-        tune.amp_attack = 0.02;
-        tune.amp_release = 0.1;
-        tune.notes.push_back({24, 96, 61, 0.7});  // samples 6000 to 30000, then 4800 of release
+        tune.instruments[0].cutoff = cutoff;
+        tune.instruments[0].resonance = resonance;
+        tune.instruments[0].amp_attack = 0.02;
+        tune.instruments[0].amp_release = 0.1;
+        tune.instruments[0].notes.push_back({24, 96, 61, 0.7});  // samples 6000 to 30000, then 4800 of release
 
         const std::vector<float> samples = render_tune(tune);
         CHECK(samples.size() == 96000);
@@ -1284,9 +1301,9 @@ void test_a_filtered_note_is_its_filtered_wave_with_attack_hold_and_release(Wave
 // octave. The note is A2, 110 Hz, and the cutoff sits on its 8th overtone.
 void test_cutoff_turns_down_the_overtones_above_it() {
     Tune plain = one_bar_of(Wave::Saw);
-    plain.notes.push_back({0, 384, 45, 0.5});
+    plain.instruments[0].notes.push_back({0, 384, 45, 0.5});
     Tune filtered = plain;
-    filtered.cutoff = 880.0;
+    filtered.instruments[0].cutoff = 880.0;
 
     const std::vector<float> before = render_tune(plain);
     const std::vector<float> after = render_tune(filtered);
@@ -1311,7 +1328,7 @@ void test_cutoff_turns_down_the_overtones_above_it() {
     // The note is still at its pitch, and a lower cutoff is duller still.
     const Pitch pitch = pitch_between(after, 48000, 96000);
     CHECK(pitch.found && std::fabs(pitch.hz - 110.0) <= 0.01);
-    filtered.cutoff = 440.0;
+    filtered.instruments[0].cutoff = 440.0;
     const std::vector<float> duller = render_tune(filtered);
     CHECK(level(duller, 16) < 0.3 * level(after, 16));
     CHECK(std::fabs(db(level(duller, 4) / level(before, 4)) + 3.01) <= 0.02);
@@ -1323,7 +1340,7 @@ void test_cutoff_turns_down_the_overtones_above_it() {
 // all the way up 24 dB louder. No resonance leaves it 3 dB quieter.
 void test_resonance_turns_up_the_overtones_at_the_cutoff() {
     Tune plain = one_bar_of(Wave::Saw);
-    plain.notes.push_back({0, 384, 45, 0.5});
+    plain.instruments[0].notes.push_back({0, 384, 45, 0.5});
     const std::vector<float> before = render_tune(plain);
     const auto level = [](const std::vector<float>& samples, int overtone) {
         return level_at(samples.data() + 48000, 48000, kEngineSampleRate, 110.0 * overtone);
@@ -1338,8 +1355,8 @@ void test_resonance_turns_up_the_overtones_at_the_cutoff() {
     for (const Case& c : {Case{0.0, -3.01, -2.00}, Case{0.25, 5.70, 5.83}, Case{0.5, 11.93, 9.82},
                           Case{0.75, 17.98, 11.72}, Case{1.0, 24.0, 12.35}}) {
         Tune filtered = plain;
-        filtered.cutoff = 880.0;
-        filtered.resonance = c.resonance;
+        filtered.instruments[0].cutoff = 880.0;
+        filtered.instruments[0].resonance = c.resonance;
         const std::vector<float> after = render_tune(filtered);
         CHECK(after.size() == before.size());
         if (after.size() != before.size()) return;
@@ -1363,9 +1380,9 @@ void test_resonance_turns_up_the_overtones_at_the_cutoff() {
 
     // A resonance of 0 is the tune with a cutoff and nothing more.
     Tune without = plain;
-    without.cutoff = 880.0;
+    without.instruments[0].cutoff = 880.0;
     Tune with_none = without;
-    with_none.resonance = 0.0;
+    with_none.instruments[0].resonance = 0.0;
     CHECK(render_tune(without) == render_tune(with_none));
     CHECK(render_tune(parsed(tune_text("cutoff 880\nnote 0 384 A2 0.5\n", "120", "1"))) ==
           render_tune(parsed(tune_text("cutoff 880\nresonance 0\nnote 0 384 A2 0.5\n", "120", "1"))));
@@ -1375,9 +1392,9 @@ void test_resonance_turns_up_the_overtones_at_the_cutoff() {
 // only a tune without one is not filtered.
 void test_no_cutoff_is_not_the_highest_cutoff() {
     Tune plain = one_bar_of(Wave::Saw);
-    plain.notes.push_back({0, 96, 69, 0.5});
+    plain.instruments[0].notes.push_back({0, 96, 69, 0.5});
     Tune open = plain;
-    open.cutoff = kMaxCutoffHz;
+    open.instruments[0].cutoff = kMaxCutoffHz;
 
     const std::vector<float> before = render_tune(plain);
     const std::vector<float> after = render_tune(open);
@@ -1397,22 +1414,22 @@ void test_no_cutoff_is_not_the_highest_cutoff() {
 // samples later.
 void test_each_filtered_note_has_its_own_filter(Wave wave, double tempo) {
     Tune tune = one_bar_of(wave, tempo);
-    tune.highpass = 150.0;
-    tune.cutoff = 600.0;
-    tune.resonance = 0.6;
-    tune.amp_attack = 0.03;
-    tune.amp_release = 0.2;
-    tune.notes.push_back({0, 192, 60, 0.3});
-    tune.notes.push_back({96, 48, 64, 0.2});    // inside the first
-    tune.notes.push_back({96, 200, 67, 0.25});  // starts with the second, outlasts the first
-    tune.notes.push_back({288, 96, 60, 0.3});   // the first again, in the release of the third
+    tune.instruments[0].highpass = 150.0;
+    tune.instruments[0].cutoff = 600.0;
+    tune.instruments[0].resonance = 0.6;
+    tune.instruments[0].amp_attack = 0.03;
+    tune.instruments[0].amp_release = 0.2;
+    tune.instruments[0].notes.push_back({0, 192, 60, 0.3});
+    tune.instruments[0].notes.push_back({96, 48, 64, 0.2});    // inside the first
+    tune.instruments[0].notes.push_back({96, 200, 67, 0.25});  // starts with the second, outlasts the first
+    tune.instruments[0].notes.push_back({288, 96, 60, 0.3});   // the first again, in the release of the third
 
     const std::vector<float> together = render_tune(tune);
     std::vector<float> added(together.size(), 0.0f);
     std::vector<std::vector<float>> each;
-    for (const TuneNote& note : tune.notes) {
+    for (const TuneNote& note : tune.instruments[0].notes) {
         Tune alone = tune;
-        alone.notes = {note};
+        alone.instruments[0].notes = {note};
         each.push_back(render_tune(alone));
         CHECK(each.back().size() <= added.size());
         if (each.back().size() > added.size()) return;
@@ -1422,8 +1439,8 @@ void test_each_filtered_note_has_its_own_filter(Wave wave, double tempo) {
 
     // The fourth note against the first, up to where the fourth is let go:
     // it is half as long as the first.
-    const std::size_t later = sounding(tune, tune.notes[3]).begin;
-    const std::size_t held = sounding(tune, tune.notes[3]).release - later;
+    const std::size_t later = sounding(tune, tune.instruments[0], tune.instruments[0].notes[3]).begin;
+    const std::size_t held = sounding(tune, tune.instruments[0], tune.instruments[0].notes[3]).release - later;
     CHECK(held > 10000 && later + held <= each[3].size());
     if (later + held > each[3].size()) return;
     CHECK(std::equal(each[0].begin(), each[0].begin() + static_cast<std::ptrdiff_t>(held),
@@ -1435,9 +1452,9 @@ void test_each_filtered_note_has_its_own_filter(Wave wave, double tempo) {
 // step from one sample to the next is no larger than inside the note.
 void test_no_click_at_either_end_of_a_filtered_note() {
     Tune tune = one_bar_of(Wave::Square);
-    tune.cutoff = 1000.0;
-    tune.amp_attack = 0.001;
-    tune.notes.push_back({10, 101, 57, 1.0});  // A3, samples 2500 to 27750, then 48 of release
+    tune.instruments[0].cutoff = 1000.0;
+    tune.instruments[0].amp_attack = 0.001;
+    tune.instruments[0].notes.push_back({10, 101, 57, 1.0});  // A3, samples 2500 to 27750, then 48 of release
 
     const std::vector<float> samples = render_tune(tune);
     CHECK(samples.size() == 96000);
@@ -1458,18 +1475,18 @@ void test_filtered_extremes_give_valid_numbers() {
                 // As in the test above: the shortest notes there can be at
                 // the lowest and highest pitches, then one long note.
                 Tune tune = one_bar_of(wave, 400.0);
-                tune.cutoff = cutoff;
-                tune.resonance = time < 1.0 ? 0.0 : 1.0;
+                tune.instruments[0].cutoff = cutoff;
+                tune.instruments[0].resonance = time < 1.0 ? 0.0 : 1.0;
                 // A high-pass at the other end of the range from the
                 // low-pass in half of them.
                 const bool high_passed = wave == Wave::Square || wave == Wave::Sine;
-                if (high_passed) tune.highpass = cutoff == kMinCutoffHz ? kMaxCutoffHz : kMinCutoffHz;
-                tune.amp_attack = time;
-                tune.amp_release = time;
-                tune.notes.push_back({0, 1, 12, 1.0});
-                tune.notes.push_back({1, 1, 131, 1.0});
-                tune.notes.push_back({2, 1, 69, 0.0});
-                tune.notes.push_back({3, 381, 131, 1.0});
+                if (high_passed) tune.instruments[0].highpass = cutoff == kMinCutoffHz ? kMaxCutoffHz : kMinCutoffHz;
+                tune.instruments[0].amp_attack = time;
+                tune.instruments[0].amp_release = time;
+                tune.instruments[0].notes.push_back({0, 1, 12, 1.0});
+                tune.instruments[0].notes.push_back({1, 1, 131, 1.0});
+                tune.instruments[0].notes.push_back({2, 1, 69, 0.0});
+                tune.instruments[0].notes.push_back({3, 381, 131, 1.0});
 
                 const std::vector<float> samples = render_tune(tune);
                 CHECK(samples.size() == 28800 + static_cast<std::size_t>(std::lround(time * 48000.0)));
@@ -1477,7 +1494,8 @@ void test_filtered_extremes_give_valid_numbers() {
                 // quarter taller for the filter, or up to 20.5 times as tall
                 // with the resonance all the way up.
                 // A high-pass can make a note 2.4 times as tall before that.
-                const float limit = (tune.resonance > 0.0 ? 61.5f : 3.75f) * (high_passed ? 2.4f : 1.0f);
+                const float limit =
+                    (tune.instruments[0].resonance > 0.0 ? 61.5f : 3.75f) * (high_passed ? 2.4f : 1.0f);
                 bool in_range = true;
                 for (float sample : samples) in_range = in_range && sample >= -limit && sample <= limit;
                 CHECK(in_range);  // false for an invalid number too
@@ -1500,12 +1518,12 @@ void test_a_high_passed_note_is_worked_out_by_hand(Wave wave) {
     for (const Case& c : {Case{kMinCutoffHz, 0.0, 0.0}, Case{220.0, 0.0, 0.0}, Case{kMaxCutoffHz, 0.0, 0.0},
                           Case{220.0, 2500.0, 0.4}, Case{3000.0, 300.0, 1.0}}) {
         Tune tune = one_bar_of(wave);
-        tune.highpass = c.highpass;
-        if (c.cutoff > 0.0) tune.cutoff = c.cutoff;
-        tune.resonance = c.resonance;
-        tune.amp_attack = 0.02;
-        tune.amp_release = 0.1;
-        tune.notes.push_back({24, 96, 61, 0.7});  // samples 6000 to 30000, then 4800 of release
+        tune.instruments[0].highpass = c.highpass;
+        if (c.cutoff > 0.0) tune.instruments[0].cutoff = c.cutoff;
+        tune.instruments[0].resonance = c.resonance;
+        tune.instruments[0].amp_attack = 0.02;
+        tune.instruments[0].amp_release = 0.1;
+        tune.instruments[0].notes.push_back({24, 96, 61, 0.7});  // samples 6000 to 30000, then 4800 of release
 
         const std::vector<float> samples = render_tune(tune);
         CHECK(samples.size() == 96000);
@@ -1548,9 +1566,9 @@ void test_highpass_takes_the_low_part_off_low_notes() {
              Case{81, -0.02, 0.0, -0.01},       // A5, 880 Hz
          }) {
         Tune plain = one_bar_of(Wave::Saw);
-        plain.notes.push_back({0, 384, c.pitch, 0.5});
+        plain.instruments[0].notes.push_back({0, 384, c.pitch, 0.5});
         Tune thinned = plain;
-        thinned.highpass = 220.0;
+        thinned.instruments[0].highpass = 220.0;
         const std::vector<float> before = render_tune(plain);
         const std::vector<float> after = render_tune(thinned);
         CHECK(before.size() == 96048 && after.size() == 96048);
@@ -1585,14 +1603,14 @@ void test_highpass_takes_the_low_part_off_low_notes() {
 // A2 with the high-pass on its 2nd overtone and the low-pass on its 8th.
 void test_highpass_and_cutoff_together() {
     Tune plain = one_bar_of(Wave::Saw);
-    plain.notes.push_back({0, 384, 45, 0.5});
+    plain.instruments[0].notes.push_back({0, 384, 45, 0.5});
     Tune high = plain;
-    high.highpass = 220.0;
+    high.instruments[0].highpass = 220.0;
     Tune low = plain;
-    low.cutoff = 880.0;
-    low.resonance = 0.5;
+    low.instruments[0].cutoff = 880.0;
+    low.instruments[0].resonance = 0.5;
     Tune both = low;
-    both.highpass = 220.0;
+    both.instruments[0].highpass = 220.0;
 
     const std::vector<float> none = render_tune(plain);
     const auto change = [&none](const std::vector<float>& samples, int overtone) {
@@ -1617,8 +1635,8 @@ void test_highpass_and_cutoff_together() {
 // half.
 void test_echoes_of_a_short_note() {
     Tune plain = one_bar_of(Wave::Sine);
-    plain.amp_release = 0.01;                  // 480 samples
-    plain.notes.push_back({0, 24, 69, 0.5});   // 6000 samples
+    plain.instruments[0].amp_release = 0.01;                  // 480 samples
+    plain.instruments[0].notes.push_back({0, 24, 69, 0.5});   // 6000 samples
     Tune echoed = plain;
     echoed.delay = TuneDelay{0.25, 0.5};
 
@@ -1677,15 +1695,15 @@ void test_echoes_of_a_short_note() {
 // on, and each note of a chord is echoed.
 void test_delay_echoes_the_whole_tune(Wave wave, double seconds, double feedback) {
     Tune plain = one_bar_of(wave, 133.0);
-    plain.cutoff = 1200.0;
-    plain.resonance = 0.3;
-    plain.highpass = 100.0;
-    plain.amp_attack = 0.01;
-    plain.amp_release = 0.2;
-    plain.notes.push_back({0, 96, 60, 0.2});
-    plain.notes.push_back({0, 96, 64, 0.2});
-    plain.notes.push_back({48, 200, 67, 0.15});
-    plain.notes.push_back({300, 500, 72, 0.2});  // cut off at the end of the loop, then released
+    plain.instruments[0].cutoff = 1200.0;
+    plain.instruments[0].resonance = 0.3;
+    plain.instruments[0].highpass = 100.0;
+    plain.instruments[0].amp_attack = 0.01;
+    plain.instruments[0].amp_release = 0.2;
+    plain.instruments[0].notes.push_back({0, 96, 60, 0.2});
+    plain.instruments[0].notes.push_back({0, 96, 64, 0.2});
+    plain.instruments[0].notes.push_back({48, 200, 67, 0.15});
+    plain.instruments[0].notes.push_back({300, 500, 72, 0.2});  // cut off at the end of the loop, then released
     Tune echoed = plain;
     echoed.delay = TuneDelay{seconds, feedback};
 
@@ -1718,8 +1736,8 @@ void test_delay_echoes_the_whole_tune(Wave wave, double seconds, double feedback
 
 void test_delay_changes_nothing_else() {
     Tune plain = one_bar_of(Wave::Saw);
-    plain.amp_release = 0.1;
-    for (int k = 0; k < 16; ++k) plain.notes.push_back({0, 96, 48 + k, 0.05});
+    plain.instruments[0].amp_release = 0.1;
+    for (int k = 0; k < 16; ++k) plain.instruments[0].notes.push_back({0, 96, 48 + k, 0.05});
     const std::vector<float> dry = render_tune(plain);
 
     // A feedback of 0 is no delay at all.
@@ -1736,7 +1754,7 @@ void test_delay_changes_nothing_else() {
     const std::vector<float> samples = render_tune(echoed);
     CHECK(samples.size() == 28800 + 16 * 14400);
     // A tune without notes has nothing to echo and is its loop.
-    echoed.notes.clear();
+    echoed.instruments[0].notes.clear();
     CHECK(render_tune(echoed) == std::vector<float>(96000, 0.0f));
 
     // Echoes that land on notes make the tune taller: with the highest
@@ -1744,7 +1762,7 @@ void test_delay_changes_nothing_else() {
     // well past the 0.05 of one.
     Tune climbing = one_bar_of(Wave::Square);
     climbing.delay = TuneDelay{0.125, kMaxDelayFeedback};
-    for (int k = 0; k < 16; ++k) climbing.notes.push_back({24 * k, 20, 69, 0.05});
+    for (int k = 0; k < 16; ++k) climbing.instruments[0].notes.push_back({24 * k, 20, 69, 0.05});
     const std::vector<float> tall = render_tune(climbing);
     const double peak = peak_between(tall, 0, tall.size());
     CHECK(peak > 0.4 && peak < 0.5);  // 0.05 / (1 - 0.9) would be 0.5
@@ -1755,9 +1773,9 @@ void test_delay_extremes_give_valid_numbers() {
         for (double seconds : {kMinDelaySeconds, kMaxDelaySeconds}) {
             Tune tune = one_bar_of(wave, 400.0);
             tune.delay = TuneDelay{seconds, kMaxDelayFeedback};
-            tune.notes.push_back({0, 1, 12, 1.0});
-            tune.notes.push_back({1, 1, 131, 1.0});
-            tune.notes.push_back({3, 381, 131, 1.0});
+            tune.instruments[0].notes.push_back({0, 1, 12, 1.0});
+            tune.instruments[0].notes.push_back({1, 1, 131, 1.0});
+            tune.instruments[0].notes.push_back({3, 381, 131, 1.0});
             const std::vector<float> samples = render_tune(tune);
             CHECK(samples.size() == 28848 + 127 * static_cast<std::size_t>(std::lround(seconds * 48000.0)));
             // Two notes of height 1 at once, built up to 10 times that at
@@ -1774,8 +1792,8 @@ void test_delay_extremes_give_valid_numbers() {
 // 60 dB. A saw on A4 at 0.5 that is over after 8400 samples, 0.175 seconds.
 void test_reverb_tail_of_a_short_note() {
     Tune plain = one_bar_of(Wave::Saw);
-    plain.amp_release = 0.05;                 // 2400 samples
-    plain.notes.push_back({0, 24, 69, 0.5});  // 6000 samples
+    plain.instruments[0].amp_release = 0.05;                 // 2400 samples
+    plain.instruments[0].notes.push_back({0, 24, 69, 0.5});  // 6000 samples
     const std::vector<float> note = render_tune(plain);
     CHECK(note.size() == 96000);
     if (note.size() != 96000) return;
@@ -1822,14 +1840,14 @@ void test_reverb_tail_of_a_short_note() {
 // ring too.
 void test_reverb_rings_after_the_whole_tune(Wave wave, double seconds) {
     Tune plain = one_bar_of(wave, 133.0);
-    plain.cutoff = 1200.0;
-    plain.resonance = 0.3;
-    plain.amp_attack = 0.01;
-    plain.amp_release = 0.2;
+    plain.instruments[0].cutoff = 1200.0;
+    plain.instruments[0].resonance = 0.3;
+    plain.instruments[0].amp_attack = 0.01;
+    plain.instruments[0].amp_release = 0.2;
     plain.delay = TuneDelay{0.3, 0.5};
-    plain.notes.push_back({0, 96, 60, 0.2});
-    plain.notes.push_back({0, 96, 64, 0.2});
-    plain.notes.push_back({300, 500, 72, 0.2});
+    plain.instruments[0].notes.push_back({0, 96, 60, 0.2});
+    plain.instruments[0].notes.push_back({0, 96, 64, 0.2});
+    plain.instruments[0].notes.push_back({300, 500, 72, 0.2});
     Tune roomy = plain;
     roomy.reverb = seconds;
 
@@ -1858,7 +1876,7 @@ void test_reverb_rings_after_the_whole_tune(Wave wave, double seconds) {
     // It takes no voices, and a tune without notes has nothing to ring.
     std::string error;
     CHECK(can_play(roomy, error));
-    roomy.notes.clear();
+    roomy.instruments[0].notes.clear();
     const std::vector<float> empty = render_tune(roomy);
     CHECK(empty.size() == loop_samples(roomy) && silent_between(empty, 0, empty.size()));
 }
@@ -1868,9 +1886,9 @@ void test_reverb_extremes_give_valid_numbers() {
         for (double seconds : {kMinReverbSeconds, kMaxReverbSeconds}) {
             Tune tune = one_bar_of(wave, 400.0);
             tune.reverb = seconds;
-            tune.notes.push_back({0, 1, 12, 1.0});
-            tune.notes.push_back({1, 1, 131, 1.0});
-            tune.notes.push_back({3, 381, 131, 1.0});
+            tune.instruments[0].notes.push_back({0, 1, 12, 1.0});
+            tune.instruments[0].notes.push_back({1, 1, 131, 1.0});
+            tune.instruments[0].notes.push_back({3, 381, 131, 1.0});
             const std::vector<float> samples = render_tune(tune);
             CHECK(samples.size() == 28848 + static_cast<std::size_t>(std::lround(2.0 * seconds * 48000.0)));
             // Two notes of height 1 at once, and a reverb that can build a
@@ -1883,6 +1901,348 @@ void test_reverb_extremes_give_valid_numbers() {
 }
 
 }  // namespace
+
+// --- More than one instrument ---
+
+void test_a_tune_may_have_several_instruments() {
+    const Tune tune = parsed("minisynth 1\n"
+                             "tempo 120\n"
+                             "bars 2\n"
+                             "instrument\n"
+                             "  osc1_wave square\n"
+                             "  cutoff 400\n"
+                             "  resonance 0.5\n"
+                             "  amp_release 0.1\n"
+                             "  note 96 96 E2 0.4\n"
+                             "  note 0 96 C2 0.5\n"
+                             "end\n"
+                             "delay 0.25 0.5\n"
+                             "instrument\n"
+                             "  amp_release 0.2\n"
+                             "  highpass 300\n"
+                             "  note 0 48 G4 0.3\n"
+                             "end\n"
+                             "\n"
+                             "instrument\n"
+                             "end\n");
+    CHECK(tune.delay && tune.delay->seconds == 0.25);
+    CHECK(tune.instruments.size() == 3);
+    if (tune.instruments.size() != 3) return;
+
+    // Each has the knobs and the notes of its own block, in the order the
+    // blocks are in.
+    const Instrument& first = tune.instruments[0];
+    CHECK(first.osc1_wave == Wave::Square && first.amp_release == 0.1);
+    CHECK(first.cutoff && *first.cutoff == 400.0 && first.resonance == 0.5 && !first.highpass);
+    CHECK(first.notes.size() == 2);
+    if (first.notes.size() == 2) {
+        // Sorted by start within the instrument, with the lines they were on.
+        CHECK(first.notes[0].pitch == 36 && first.notes[0].line == 10);
+        CHECK(first.notes[1].pitch == 40 && first.notes[1].line == 9);
+    }
+
+    // A knob the second does not give takes its default, not the value the
+    // first gave it.
+    const Instrument& second = tune.instruments[1];
+    CHECK(second.osc1_wave == Wave::Saw && second.amp_release == 0.2);
+    CHECK(!second.cutoff && second.resonance == 0.0);
+    CHECK(second.highpass && *second.highpass == 300.0);
+    CHECK(second.notes.size() == 1);
+    if (second.notes.size() == 1) {
+        CHECK(second.notes[0].start == 0 && second.notes[0].pitch == 67 && second.notes[0].line == 16);
+    }
+
+    // An instrument may be empty.
+    const Instrument& third = tune.instruments[2];
+    CHECK(third.osc1_wave == Wave::Saw && third.amp_attack == 0.005 && third.amp_release == 0.3);
+    CHECK(!third.cutoff && !third.highpass && third.notes.empty());
+
+    // A tune with one block has one instrument.
+    CHECK(parsed(tune_text("note 0 96 C4 0.8\n")).instruments.size() == 1);
+}
+
+// In these the first instrument is on lines 4 to 6 or 4 and 5, and the
+// second begins on the line after.
+void test_each_instrument_is_checked_on_its_own() {
+    // The same knob in two instruments is two knobs.
+    const Tune tune = parsed(tune_text("cutoff 300\n") + "instrument\ncutoff 400\nend\n");
+    CHECK(tune.instruments.size() == 2);
+    if (tune.instruments.size() == 2) {
+        CHECK(*tune.instruments[0].cutoff == 300.0 && *tune.instruments[1].cutoff == 400.0);
+    }
+    // Twice in one is still refused, in whichever instrument.
+    check_refused(tune_text("") + "instrument\ncutoff 300\ncutoff 400\nend\n", "line 8: ",
+                  "\"cutoff\" is already given on line 7");
+    check_refused(tune_text("amp_release 0.1\n") + "instrument\namp_release 0.1\nosc1_wave sine\n"
+                                                    "amp_release 0.2\nend\n",
+                  "line 10: ", "\"amp_release\" is already given on line 8");
+
+    // A resonance needs a cutoff in its own instrument: the cutoff of
+    // another does not filter it.
+    check_refused(tune_text("cutoff 300\n") + "instrument\nresonance 0.3\nend\n", "line 8: ",
+                  "\"resonance\" needs a \"cutoff\" line in the same instrument");
+    check_refused(tune_text("resonance 0.3\n") + "instrument\ncutoff 300\nend\n", "line 5: ",
+                  "\"resonance\" needs a \"cutoff\" line in the same instrument");
+    CHECK(parsed(tune_text("cutoff 300\nresonance 0.3\n") + "instrument\ncutoff 300\nend\n")
+              .instruments.size() == 2);
+
+    // What is refused in the first is refused in a later one, with its line.
+    check_refused(tune_text("") + "instrument\nvolume 0.5\nend\n", "line 7: ",
+                  "the knob \"volume\" is not built yet");
+    check_refused(tune_text("") + "instrument\nnote 768 96 C4 0.8\nend\n", "line 7: ",
+                  "starts at or after the end of the loop");
+    check_refused(tune_text("") + "instrument\ncutoff 19\nend\n", "line 7: ", "cutoff must be");
+
+    // A second instrument begins after the "end" of the first, and has an
+    // "end" of its own. Knobs and notes belong inside one of them.
+    check_refused(tune_text("") + "instrument\ninstrument\n", "line 7: ",
+                  "the instrument that begins on line 6 has no \"end\" yet");
+    check_refused(tune_text("") + "instrument\nnote 0 96 C4 0.8\n", "line 6: ",
+                  "this \"instrument\" has no \"end\"");
+    check_refused(tune_text("") + "cutoff 300\ninstrument\nend\n", "line 6: ",
+                  "\"cutoff\" belongs between \"instrument\" and \"end\"");
+    check_refused(tune_text("") + "note 0 96 C4 0.8\ninstrument\nend\n", "line 6: ",
+                  "\"note\" belongs between \"instrument\" and \"end\"");
+    check_refused(tune_text("") + "end\n", "line 6: ", "\"end\" belongs between \"instrument\" and \"end\"");
+}
+
+// Each instrument has 16 voices of its own.
+void test_each_instrument_has_its_own_voices() {
+    const std::string first = tune_text("amp_release 0.001\n" + chord_lines(16, 0, 96));
+    const std::string second = "instrument\namp_release 0.001\n";
+    CHECK(playable(first + second + chord_lines(16, 0, 96) + "end\n"));
+    CHECK(playable(first + second + chord_lines(16, 0, 96) + "end\n" + second + chord_lines(16, 0, 96) +
+                   "end\n"));
+    // The first is on lines 4 to 22, so the 17th note of the second is on
+    // line 41.
+    check_unplayable(first + second + chord_lines(17, 0, 96) + "end\n", "line 41: ",
+                     "this is the 17th note sounding at once in its instrument, counting those still "
+                     "fading out; the instrument has 16 voices");
+    // And the 17th note of the first is refused whatever the second has.
+    check_unplayable(tune_text("amp_release 0.001\n" + chord_lines(17, 0, 96)) + second + "end\n",
+                     "line 22: ", "the 17th note sounding at once in its instrument");
+
+    // All 32 are played: 16 sines and 16 squares at 0.05.
+    Tune tune = parsed(first + second + "osc1_wave square\n" + chord_lines(16, 0, 96) + "end\n");
+    tune.instruments[0].osc1_wave = Wave::Sine;
+    const std::vector<float> samples = render_tune(tune);
+    CHECK(samples.size() == 192000);
+    Tune squares = tune;
+    squares.instruments.erase(squares.instruments.begin());
+    const std::vector<float> without = render_tune(squares);
+    CHECK(peak_between(samples, 0, 24048) > peak_between(without, 0, 24048) + 0.2);
+}
+
+// A tune of two or three instruments, each with a sound of its own. The
+// first plays chords and repeats a note. The second and third play one
+// note at a time, so that adding them to what came before rounds nothing
+// that the engine does not round.
+Tune three_instruments(double tempo) {
+    Tune tune = one_bar_of(Wave::Square, tempo);
+    Instrument& chords = tune.instruments[0];
+    chords.cutoff = 900.0;
+    chords.resonance = 0.4;
+    chords.amp_attack = 0.01;
+    chords.amp_release = 0.2;
+    chords.notes = {{0, 96, 45, 0.2}, {0, 96, 52, 0.15}, {96, 96, 45, 0.2}, {96, 200, 57, 0.15}, {200, 300, 60, 0.1}};
+
+    Instrument lead;
+    lead.osc1_wave = Wave::Saw;
+    lead.highpass = 500.0;
+    lead.amp_attack = 0.002;
+    lead.amp_release = 0.05;
+    lead.notes = {{0, 40, 69, 0.2}, {96, 40, 45, 0.2}, {200, 40, 76, 0.2}, {300, 20, 69, 0.2}};
+
+    Instrument bell;
+    bell.osc1_wave = Wave::Sine;
+    bell.amp_attack = 0.001;
+    bell.amp_release = 0.4;
+    bell.notes = {{48, 12, 84, 0.25}, {340, 44, 88, 0.25}};
+
+    tune.instruments.push_back(lead);
+    tune.instruments.push_back(bell);
+    return tune;
+}
+
+// The tune with only the instrument at `index`.
+Tune only_instrument(const Tune& tune, std::size_t index) {
+    Tune only = tune;
+    only.instruments = {tune.instruments[index]};
+    return only;
+}
+
+std::vector<float> added_up(const std::vector<float>& one, const std::vector<float>& other) {
+    std::vector<float> added(std::max(one.size(), other.size()), 0.0f);
+    for (std::size_t n = 0; n < one.size(); ++n) added[n] = one[n];
+    for (std::size_t n = 0; n < other.size(); ++n) added[n] += other[n];
+    return added;
+}
+
+// Instruments that play together are each alone, added up sample for
+// sample: none changes the sound of another.
+void test_instruments_together_are_each_alone_added_up(double tempo) {
+    const Tune three = three_instruments(tempo);
+    Tune two = three;
+    two.instruments.pop_back();
+    const std::vector<float> chords = render_tune(only_instrument(three, 0));
+    const std::vector<float> lead = render_tune(only_instrument(three, 1));
+    const std::vector<float> bell = render_tune(only_instrument(three, 2));
+    const std::vector<float> both = render_tune(two);
+    const std::vector<float> all = render_tune(three);
+
+    CHECK(both == added_up(chords, lead));
+    CHECK(all == added_up(both, bell));
+    CHECK(both != chords && all != both);
+    // As long as the one that rings longest: the bell, 0.4 seconds past
+    // the end of the loop.
+    CHECK(chords.size() == loop_samples(three) + 9600);
+    CHECK(all.size() == loop_samples(three) + 19200 && all.size() == bell.size());
+    CHECK(render_tune(three) == all);
+
+    // The order of the instruments changes the last bits at the most.
+    Tune turned = three;
+    std::reverse(turned.instruments.begin(), turned.instruments.end());
+    const std::vector<float> other = render_tune(turned);
+    CHECK(other.size() == all.size());
+    double furthest = 0.0;
+    for (std::size_t n = 0; n < std::min(all.size(), other.size()); ++n) {
+        furthest = std::max(furthest, std::fabs(static_cast<double>(all[n]) - other[n]));
+    }
+    CHECK(furthest <= 1e-6);
+
+    // An instrument with no notes adds nothing, wherever it is.
+    Tune padded = three;
+    padded.instruments.insert(padded.instruments.begin() + 1, Instrument{});
+    padded.instruments.push_back(Instrument{});
+    CHECK(render_tune(padded) == all);
+    CHECK(render_tune(only_instrument(padded, 1)) == std::vector<float>(loop_samples(three), 0.0f));
+}
+
+// A sine on A6 in one instrument and a square on A3 through a low-pass at
+// 300 Hz in another, both for the whole bar. Each keeps its own wave, its
+// own filter and its own release.
+void test_each_instrument_has_its_own_sound() {
+    Tune tune = one_bar_of(Wave::Sine);
+    tune.instruments[0].notes = {{0, 384, 93, 0.3}};
+    Instrument low;
+    low.osc1_wave = Wave::Square;
+    low.cutoff = 300.0;
+    low.amp_attack = 0.005;
+    low.amp_release = 0.5;
+    low.notes = {{0, 384, 57, 0.2}};
+    tune.instruments.push_back(low);
+
+    const std::vector<float> samples = render_tune(tune);
+    const std::vector<float> square = render_tune(only_instrument(tune, 1));
+    CHECK(samples.size() == 96000 + 24000);
+    if (samples.size() != 120000 || square.size() != 120000) return;
+    const auto level = [](const std::vector<float>& from, double hz) {
+        return level_at(from.data() + 4800, 86400, kEngineSampleRate, hz);
+    };
+    // The sine is at its height, two and a half octaves over the cutoff of
+    // the other instrument: that filter is not its filter. 1760 Hz is the
+    // 8th overtone of A3, which a square does not have.
+    CHECK(std::fabs(level(samples, 1760.0) - 0.3) <= 0.003);
+    CHECK(level(square, 1760.0) < 0.0005);
+    // The square has its pitch and, far down, its 3rd overtone, which an
+    // unfiltered one would have at a third: the filter takes 13.9 dB off.
+    const double pitch = level(samples, 220.0);
+    const double third = level(samples, 660.0);
+    CHECK(pitch > 0.2 && pitch < 0.2 * 4.0 / kPi);
+    CHECK(std::fabs(db(third / (0.2 * 4.0 / kPi / 3.0)) + 13.9) <= 0.5);
+    CHECK(std::fabs(pitch - level(square, 220.0)) <= 1e-4);
+    CHECK(std::fabs(third - level(square, 660.0)) <= 1e-4);
+
+    // Both are held to the end of the loop. The sine is gone 48 samples
+    // later and the square falls for half a second.
+    const TuneNote& high_note = tune.instruments[0].notes[0];
+    const TuneNote& low_note = tune.instruments[1].notes[0];
+    CHECK(sounding(tune, tune.instruments[0], high_note).end == 96048);
+    CHECK(sounding(tune, tune.instruments[1], low_note).end == 120000);
+    CHECK(std::equal(samples.begin() + 96048, samples.end(), square.begin() + 96048));
+    CHECK(level_at(samples.data() + 96048, 9600, kEngineSampleRate, 220.0) > 0.1);
+}
+
+// A note is stopped by a repeat of its pitch in its own instrument only.
+// Two squares on A3, the second on the tick the first ends on, with a
+// release of 0.3 seconds.
+void test_a_repeat_in_another_instrument_stops_nothing() {
+    Tune one = one_bar_of(Wave::Square);
+    one.instruments[0].amp_release = 0.3;
+    one.instruments[0].notes = {{0, 96, 57, 0.4}, {96, 96, 57, 0.4}};
+    Tune two = one;
+    two.instruments[0].notes = {{0, 96, 57, 0.4}};
+    two.instruments.push_back(two.instruments[0]);
+    two.instruments[1].notes = {{96, 96, 57, 0.4}};
+
+    // In one instrument the first is stopped where the second begins.
+    const Sounding stopped = sounding(one, one.instruments[0], one.instruments[0].notes[0]);
+    CHECK(stopped.stopped && *stopped.stopped == 24000 && stopped.end == 24240);
+    // In two it rings out under the other.
+    const Sounding ringing = sounding(two, two.instruments[0], two.instruments[0].notes[0]);
+    CHECK(!ringing.stopped && ringing.release == 24000 && ringing.end == 24000 + 14400);
+
+    const std::vector<float> together = render_tune(two);
+    CHECK(together == added_up(render_tune(only_instrument(two, 0)), render_tune(only_instrument(two, 1))));
+    // So the two stand taller than one note there, where one instrument
+    // stays at the height of one.
+    CHECK(peak_between(together, 24240, 26400) > 0.7);
+    const std::vector<float> repeated = render_tune(one);
+    CHECK(peak_between(repeated, 24240, 26400) <= 0.4 + 1e-6);
+}
+
+// The delay and the reverb take the instruments added up: every sample is
+// the tune without them put through a delay and a reverb by hand.
+void test_delay_and_reverb_take_all_the_instruments() {
+    Tune plain = three_instruments(133.0);
+    Tune wet = plain;
+    wet.delay = TuneDelay{0.3, 0.5};
+    wet.reverb = 1.5;
+    const std::vector<float> dry = render_tune(plain);
+    const std::vector<float> samples = render_tune(wet);
+    CHECK(samples.size() == dry.size() + 16 * 14400 + reverb_tail_samples(1.5, kEngineSampleRate));
+    Delay delay(0.3, 0.5, kEngineSampleRate);
+    Reverb reverb(1.5, kEngineSampleRate);
+    bool as_expected = true;
+    for (std::size_t n = 0; n < samples.size(); ++n) {
+        as_expected = as_expected && samples[n] == reverb.next(delay.next(n < dry.size() ? dry[n] : 0.0f));
+    }
+    CHECK(as_expected);
+
+    // The last instrument is echoed like the first: with a delay of 0.9
+    // seconds, its first note, a sine on C6 that is over within half a
+    // second, comes back 0.9 seconds after it began at half its level.
+    Tune echoed = plain;
+    echoed.delay = TuneDelay{0.9, 0.5};
+    std::vector<float> echoes = render_tune(echoed);
+    for (std::size_t n = 0; n < dry.size(); ++n) echoes[n] -= dry[n];
+    const Tune bell = only_instrument(plain, 2);
+    const std::vector<float> note = render_tune(bell);
+    const std::size_t time = delay_samples(0.9, kEngineSampleRate);
+    const std::size_t begin = sounding(bell, bell.instruments[0], bell.instruments[0].notes[0]).begin;
+    const double sounded = level_at(note.data() + begin, 4800, kEngineSampleRate, note_hz(84));
+    const double came_back = level_at(echoes.data() + begin + time, 4800, kEngineSampleRate, note_hz(84));
+    CHECK(sounded > 0.05);
+    CHECK(std::fabs(came_back - 0.5 * sounded) <= 0.02 * sounded);
+}
+
+// A file with two instruments plays as the tune built by hand does.
+void test_a_file_of_two_instruments_is_played() {
+    const Tune read = parsed("minisynth 1\ntempo 120\nbars 1\n"
+                             "instrument\n  osc1_wave square\n  cutoff 900\n  resonance 0.4\n"
+                             "  amp_attack 0.01\n  amp_release 0.2\n"
+                             "  note 0 96 A2 0.2\n  note 0 96 E3 0.15\n  note 96 96 A2 0.2\n"
+                             "  note 96 200 A3 0.15\n  note 200 300 C4 0.1\nend\n"
+                             "instrument\n  osc1_wave saw\n  highpass 500\n"
+                             "  amp_attack 0.002\n  amp_release 0.05\n"
+                             "  note 0 40 A4 0.2\n  note 96 40 A2 0.2\n  note 200 40 E5 0.2\n"
+                             "  note 300 20 A4 0.2\nend\n");
+    Tune built = three_instruments(120.0);
+    built.instruments.pop_back();
+    CHECK(render_tune(read) == render_tune(built));
+    std::string error;
+    CHECK(can_play(read, error));
+}
 
 int main() {
     test_reads_tempo_bars_knobs_and_notes();
@@ -1980,5 +2340,15 @@ int main() {
         test_reverb_rings_after_the_whole_tune(wave, 1.5);
     }
     test_reverb_extremes_give_valid_numbers();
+
+    test_a_tune_may_have_several_instruments();
+    test_each_instrument_is_checked_on_its_own();
+    test_each_instrument_has_its_own_voices();
+    test_instruments_together_are_each_alone_added_up(120.0);
+    test_instruments_together_are_each_alone_added_up(133.0);
+    test_each_instrument_has_its_own_sound();
+    test_a_repeat_in_another_instrument_stops_nothing();
+    test_delay_and_reverb_take_all_the_instruments();
+    test_a_file_of_two_instruments_is_played();
     return check_result();
 }

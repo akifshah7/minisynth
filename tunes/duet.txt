@@ -1,0 +1,50 @@
+minisynth 1
+tempo 110
+bars 2
+
+# Two instruments that play together. Each is written between its own
+# "instrument" and "end", with its own knobs and its own notes, and a knob
+# that one of them leaves out takes its default, not the value the other
+# gave it. The tempo, the bars, the delay and the reverb are outside both
+# and are the same for both: the reverb here rings after the bass and the
+# lead alike.
+reverb 0.8
+
+# The bass: saws through a low-pass filter with a little resonance, and a
+# short release.
+instrument
+  osc1_wave saw
+  cutoff 400
+  resonance 0.3
+  amp_attack 0.005
+  amp_release 0.08
+
+  # note  start  length  pitch  velocity
+  note 0   84 A2 0.3
+  note 96  84 A2 0.3
+  note 192 84 C3 0.3
+  note 288 84 E3 0.3
+
+  note 384 84 F2 0.3
+  note 480 84 F2 0.3
+  note 576 84 G2 0.3
+  note 672 84 E2 0.3
+end
+
+# The lead: triangles with no filter, a slower attack and a release that
+# lets each note ring under the next. Both instruments play an A on the
+# first beat, the bass two octaves under the lead.
+instrument
+  osc1_wave triangle
+  amp_attack 0.02
+  amp_release 0.3
+
+  note 0   144 A4 0.2
+  note 144 48  C5 0.2
+  note 192 96  E5 0.2
+  note 288 96  D5 0.2
+
+  note 384 144 C5 0.2
+  note 528 48  A4 0.2
+  note 576 192 B4 0.2
+end

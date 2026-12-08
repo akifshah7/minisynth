@@ -1,6 +1,6 @@
 # minisynth design
 
-A small software synthesizer with a piano roll. One instrument, one fixed-length loop, subtractive synthesis, edited by mouse, rendered live or to a WAV file.
+A small software synthesizer with a piano roll. One instrument or several that play together, one fixed-length loop, subtractive synthesis, edited by mouse, rendered live or to a WAV file.
 
 Almost nothing here is built yet; [FEATURES.md](FEATURES.md) tracks what is. The window layout is not designed; see [Not decided yet](#not-decided-yet).
 
@@ -9,8 +9,8 @@ Almost nothing here is built yet; [FEATURES.md](FEATURES.md) tracks what is. The
 ### What it does
 
 - **Piano roll**: add, move, resize and delete notes with the mouse, snap to grid, scroll, a playhead, play/stop and loop.
-- **One subtractive instrument**: two oscillators, a high-pass and a low-pass filter, two envelopes, 18 knobs, 16 voices.
-- **One delay** for the whole tune: echoes, with a time and a feedback amount.
+- **Subtractive instruments**, one or more in a tune, each with its own notes and its own sound: two oscillators, a high-pass and a low-pass filter, two envelopes, 18 knobs, 16 voices. They play together and are added up.
+- **One delay** for the whole tune, all its instruments together: echoes, with a time and a feedback amount.
 - **One simple reverb** for the whole tune, with how long it rings.
 - **One fixed-length loop**, a whole number of bars in 4/4. The length can be changed. There is no arrangement view.
 - **Render to WAV** with the same engine as live playback, also from the command line with no window. A render plays the loop once and lets the last release, the echoes and the reverb ring out, so the file can be longer than the loop.
@@ -21,7 +21,7 @@ Almost nothing here is built yet; [FEATURES.md](FEATURES.md) tracks what is. The
 
 - No samples, no effect column, no hex commands.
 - No patterns or order list.
-- No second instrument or tracks. The design leaves room for them (see [Structure](#structure)).
+- No mixer. The instruments of a tune are added up as they are: an instrument has its `volume` knob and no pan, mute or solo, and no delay or reverb of its own.
 - No MIDI in or out, no plugins, no audio recording.
 - No automation lanes, tempo changes or time-signature changes.
 - No effects chain. One delay and one reverb are all.
@@ -40,13 +40,13 @@ Almost nothing here is built yet; [FEATURES.md](FEATURES.md) tracks what is. The
 
 ## Structure
 
-- **The engine knows nothing about SDL.** It takes a song and a sample position and fills a buffer. Live playback, WAV rendering and the tests all call the same function.
-- **The instrument is one self-contained object.** It owns its patch and its voices and turns a list of notes into samples. Nothing about the patch or the voice pool is global. A second instrument later is a second object whose output is summed with the first.
+- **The engine knows nothing about SDL.** It is made from a song and fills one block of samples after another, each going on where the last stopped. The samples do not depend on how the song is cut into blocks. It plays the song once through or round and round its loop. Live playback, WAV rendering and the tests all call the same function: a WAV render is the whole song once through, asked for as one block.
+- **The instrument is one self-contained object.** It owns its patch and its voices and turns a list of notes into samples. Nothing about the patch or the voice pool is global. A tune has a list of them, as many as its file has, and their outputs are added up. None changes the sound of another.
 - **The piano roll edits a list of notes it is given.** It does not reach into the song for "the" note list.
 - **The piano roll is drawn into a picture in memory.** The window only copies that picture to the screen, and is the one part that uses SDL. The tests look at the picture and need no window.
 - **The window redraws once for everything that is waiting.** It works through all the clicks and mouse movements in its queue, changing the notes, and only then draws the picture and copies it to the screen. A redraw takes longer than a mouse takes to report its next movement, so one for each would leave a dragged note behind the pointer.
-- **The delay and the reverb belong to the tune, not to the instrument.** They take the notes added up, the delay first and the reverb after it, so the echoes ring too, and a second instrument later gets both with the first.
-- **A master level with headroom** sits after the instrument, so 16 voices at full velocity stay inside the output range.
+- **The delay and the reverb belong to the tune, not to the instrument.** They take all the instruments added up, the delay first and the reverb after it, so the echoes ring too and every instrument gets both.
+- **A master level with headroom** sits after the instruments, so 16 voices at full velocity stay inside the output range.
 
 ### Window side and audio side
 
@@ -86,10 +86,10 @@ Two oscillators per voice, mixed, through a high-pass filter and then a low-pass
 - **Filter**: one 12 dB per octave low-pass, of a kind that stays stable when the cutoff moves fast.
 - **High-pass**: 12 dB per octave as well, before the low-pass, with no resonance and no envelope.
 - **Velocity** scales loudness only.
-- **A repeated note stops the one before.** A note that starts while an earlier note of the same pitch is in its release stops it, as a tracker would: the earlier one falls silent in a straight line over the attack time or 5 ms, whichever is shorter, instead of ringing on under the new one. The new note climbs no faster than the old one falls, so the two are never louder than one. A note that is still held when the same pitch starts again is not stopped.
+- **A repeated note stops the one before.** A note that starts while an earlier note of the same pitch is in its release stops it, as a tracker would: the earlier one falls silent in a straight line over the attack time or 5 ms, whichever is shorter, instead of ringing on under the new one. The new note climbs no faster than the old one falls, so the two are never louder than one. A note that is still held when the same pitch starts again is not stopped, and neither is a note whose pitch is repeated by another instrument. In loop playback the notes of the next pass repeat those of this one: a release that rings past the loop point is stopped by the first note of its pitch in the next pass, which is the note itself at the latest.
 - **Saw and square are band-limited** at their edges (polyBLEP or similar), so high notes do not produce false tones. The triangle's corners get the matching treatment.
 - **No randomness.** Oscillators always start at the same point in their cycle. The same song renders to the same samples every time.
-- **16 voices.** When they run out, a new note takes a voice by one fixed rule.
+- **16 voices** for each instrument. When they run out, a new note takes a voice by one fixed rule. In loop playback the notes that still ring from the pass before have their voices until they are silent.
 - **Mono engine**, written to both output channels, at 48 kHz.
 
 ### Left out of the patch
@@ -134,6 +134,14 @@ instrument
   note 384 384 E4 0.9
   note 384 384 G4 0.9
 end
+
+instrument
+  osc1_wave sine
+  amp_release 0.1
+
+  note 0   384 C2 0.5
+  note 384 384 G2 0.5
+end
 ```
 
 ### Meaning
@@ -142,7 +150,7 @@ end
 - **`tempo`** is in beats per minute. **`bars`** is the loop length. Bars are 4/4.
 - **`delay <seconds> <feedback>`** gives the tune echoes, and may be left out for none. The first value is the time from a sound to its echo and from each echo to the next, 0.001 to 2 seconds. The second is the feedback, 0 to 0.9: the level of the first echo against the sound, and of each echo against the one before.
 - **`reverb <seconds>`** gives the tune a reverb, and may be left out for none. The value is how long it rings, 0.2 to 10 seconds: the time its tail takes to fall by 60 dB after a sound has stopped.
-- **`instrument` … `end`** holds the patch and the notes. Indentation is only for looks.
+- **`instrument` … `end`** holds the patch and the notes of one instrument. A tune has one or more of them, one after another, and they play together. Each has its own knobs and its own notes. Instruments have no names: they are told apart by their order in the file. Indentation is only for looks.
 - **`note <start> <length> <pitch> <velocity>`**:
   - Start and length are whole ticks, 96 to a beat. A sixteenth is 24, a thirty-second is 12, an eighth-note triplet is 32. The 96 is fixed by the format version.
   - Pitch is a note name with sharps only (`C4`, `F#3`), where `A4` is 440 Hz.
@@ -152,11 +160,11 @@ end
 ### Rules
 
 - An unknown word or a bad value is an error that names the line. Nothing is silently skipped.
-- A missing knob takes its default. The program always writes all 18.
-- `cutoff` and `highpass` are the exceptions. A tune with no `cutoff` line has no low-pass, and may not have a `resonance` line. A tune with no `highpass` line has no high-pass. A tune with neither is not filtered at all. What the program then writes is not decided.
-- A note must start before the end of the loop; the reader rejects one that does not. A note written to last beyond the end of the loop is cut off there: it sounds as if it had been written to end with the loop. Release tails still ring past the loop point during playback.
+- A missing knob takes its default, in each instrument, whatever another instrument gives it. A knob may be given once in each. The program always writes all 18.
+- `cutoff` and `highpass` are the exceptions. An instrument with no `cutoff` line has no low-pass, and may not have a `resonance` line. An instrument with no `highpass` line has no high-pass. One with neither is not filtered at all. What the program then writes is not decided.
+- A note must start before the end of the loop; the reader rejects one that does not. A note written to last beyond the end of the loop is cut off there: it sounds as if it had been written to end with the loop. Release tails still ring past the loop point during playback, over the start of the next pass, and so do the echoes of the delay and the tail of the reverb. Each pass begins on the sample the one before ends on. The first pass begins in silence and is the tune once through.
 - A line whose first non-space character is `#` is a comment. Comments are whole-line only, because `#` also appears in note names. The program does not keep comments when it saves.
-- Notes are written sorted by start, then pitch.
+- Instruments are written in the order they were read in. The notes of each are written sorted by start, then pitch.
 - Loading a file and saving it again gives the same bytes, for a file the program wrote. A byte-order mark and Windows line endings are read but not written back.
 
 ## Testing
@@ -183,12 +191,13 @@ There is no sound card and no test library. The sound is checked by measuring sa
 | Clicks | No large jump between neighbouring samples at note end, when a voice is taken or when a repeated note stops the one before |
 | Repeated notes | The same note twice in a row is no taller than one; the first is gone 5 ms after the second starts, and from there the sound is the second alone |
 | Polyphony | A chord contains all its fundamentals; the 17th note takes the voice the rule says |
+| Instruments | Two or three instruments together are each alone, added up sample for sample; each keeps its own wave, filters, envelope and voices; the delay and the reverb take them added up |
 | Headroom | 16 voices at full velocity stay inside the output range |
 | Robustness | No invalid numbers with every knob at its extremes |
 
 ### Whole-engine checks
 
-- **Buffer-size independence**: the same song rendered in blocks of 37, 64, 512 or 4096 samples gives identical output, including across the loop point.
+- **Buffer-size independence**: the same song rendered in blocks of 37, 64, 512 or 4096 samples gives identical output, bit for bit, including across the loop point. It is also identical to the song worked out with no blocks at all, each note in turn from its first sample to its last.
 - **Same song, same samples**: two renders are identical.
 - **Live equals offline**: play under `SDL_AUDIODRIVER=dummy`, keep what the callback produced, and compare it with the offline render of the same stretch.
 - **Swap under load**: the same, while songs are swapped in rapidly, to exercise the lock.
@@ -210,6 +219,7 @@ Whether it sounds good. The numbers cover pitch, loudness, brightness and the ab
 ## Not decided yet
 
 - The window layout: where the knobs sit relative to the roll, and how much text there is.
+- How the window shows a tune with more than one instrument, and how one of them is chosen to edit.
 - The rule for which voice a new note takes when all 16 are busy.
 - Default values for the knobs, and the range of `env_amount`.
 - The WAV sample format. It is 16-bit mono for now.

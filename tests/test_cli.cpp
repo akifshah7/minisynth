@@ -1502,6 +1502,151 @@ void test_render_the_example_bass(const std::string& path) {
     CHECK(highest < 0.9 * 32767.0 && lowest > -0.9 * 32767.0);
 }
 
+// A tune with two instruments in a file: a saw on A2 through a low-pass
+// and a square on F5 with a release of its own, and then both again in the
+// second half of the bar. The file is the files of the two instruments
+// alone, added up. Each file is rounded to whole sample values on its own,
+// so they agree to within 1.5.
+void test_render_adds_up_the_instruments(const std::string& path, const std::string& other_path,
+                                         const std::string& tune_path) {
+    const std::string head = "minisynth 1\ntempo 120\nbars 1\n";
+    const std::string low = "instrument\n  osc1_wave saw\n  cutoff 600\n  amp_release 0.05\n"
+                            "  note 0 96 A2 0.4\n  note 192 96 A2 0.4\nend\n";
+    const std::string high = "instrument\n  osc1_wave square\n  amp_release 0.4\n"
+                             "  note 0 96 F5 0.2\n  note 192 300 F5 0.2\nend\n";
+    write_text(tune_path, head + low + high);
+    const Run r = run({"render", tune_path, path});
+    CHECK(r.code == 0);
+    CHECK(r.err.empty());
+    // The notes of both are counted, and the file is as long as the one
+    // that rings longest: the square, cut off at the end of the loop.
+    CHECK(r.out == "wrote " + path +
+                       ": 4 notes in 2 instruments, 1 cut off at the end of the loop, 1 bar at 120 beats "
+                       "per minute, 2.4 s with 0.4 s of release after the loop, 115200 samples at 48000 "
+                       "per second, 16-bit mono\n");
+    const std::vector<int> both = check_header(path, 115200, 48000);
+    if (both.size() != 115200) return;
+
+    std::vector<int> added(115200, 0);
+    for (const std::string& one : {low, high}) {
+        write_text(tune_path, head + one);
+        const Run alone = run({"render", tune_path, other_path});
+        CHECK(alone.code == 0);
+        // A tune with one instrument does not count its instruments.
+        CHECK(has(alone, one == low ? ": 2 notes, 1 bar at " : ": 2 notes, 1 cut off at "));
+        const std::vector<int> samples = samples_in(read_file(other_path));
+        CHECK(samples.size() == (one == low ? 96000u : 115200u));
+        for (std::size_t n = 0; n < std::min<std::size_t>(samples.size(), 115200); ++n) added[n] += samples[n];
+    }
+    int furthest = 0;
+    for (std::size_t n = 0; n < 115200; ++n) furthest = std::max(furthest, std::abs(both[n] - added[n]));
+    CHECK(furthest <= 1);
+
+    // Both are in it: the pitch of the saw at 2/pi of its height, and of
+    // the square at 4/pi of its own.
+    const std::vector<float> first = stretch_of(both, 1200, 24000);
+    CHECK(std::fabs(level_at(first.data(), first.size(), 48000, 110.0) - 0.4 * 2.0 / 3.14159265358979323846) <=
+          0.005);
+    CHECK(std::fabs(level_at(first.data(), first.size(), 48000, 698.456) - 0.2 * 4.0 / 3.14159265358979323846) <=
+          0.005);
+    // Between the two halves the saw is gone after 0.05 seconds and the
+    // square after 0.4.
+    CHECK(!silent(both, 40000, 43000));
+    CHECK(silent(both, 43200, 48000));
+
+    // The order of the two in the file is not heard.
+    write_text(tune_path, head + high + low);
+    CHECK(run({"render", tune_path, other_path}).code == 0);
+    const std::vector<int> turned = samples_in(read_file(other_path));
+    CHECK(turned.size() == 115200);
+    if (turned.size() != 115200) return;
+    int apart = 0;
+    for (std::size_t n = 0; n < 115200; ++n) apart = std::max(apart, std::abs(both[n] - turned[n]));
+    CHECK(apart <= 1);
+    std::filesystem::remove(tune_path);
+}
+
+void test_render_warns_when_instruments_together_are_clipped(const std::string& path,
+                                                             const std::string& tune_path) {
+    // A square of height 0.6 in each of two instruments, on one pitch:
+    // neither is clipped alone, and together they stand 1.2 tall.
+    const std::string head = "minisynth 1\ntempo 120\nbars 1\n";
+    const std::string square = "instrument\n  osc1_wave square\n  note 0 96 A4 0.6\nend\n";
+    write_text(tune_path, head + square);
+    CHECK(run({"render", tune_path, path}).err.empty());
+    write_text(tune_path, head + square + square);
+    Run r = run({"render", tune_path, path});
+    CHECK(r.code == 0);
+    CHECK(r.out.find("wrote " + path + ": 2 notes in 2 instruments, ") == 0);
+    CHECK(r.err.find("minisynth: warning: the notes add up to 1.2 of full scale at their loudest, and ") == 0);
+    CHECK(r.err.find(" samples were clipped; lower the velocities of the notes that sound together\n") !=
+          std::string::npos);
+    const std::vector<int> clipped = samples_in(read_file(path));
+    CHECK(!clipped.empty() && *std::max_element(clipped.begin(), clipped.end()) == 32767);
+
+    // The warning names the resonance when any instrument has one.
+    const std::string resonant = "instrument\n  osc1_wave square\n  cutoff 440\n  resonance 1\n"
+                                 "  note 0 96 A4 0.6\nend\n";
+    for (const std::string& text : {head + square + resonant, head + resonant + square}) {
+        write_text(tune_path, text);
+        r = run({"render", tune_path, path});
+        CHECK(r.code == 0);
+        CHECK(r.err.find("lower the velocities of the notes that sound together, or the resonance\n") !=
+              std::string::npos);
+    }
+
+    // Each instrument has its own 16 voices: 16 notes at once in both are
+    // played, and a 17th in the second is refused with its line.
+    std::string sixteen = "instrument\n  osc1_wave sine\n";
+    for (int k = 0; k < 16; ++k) sixteen += "  note 0 96 C4 0.01\n";
+    write_text(tune_path, head + sixteen + "end\n" + sixteen + "end\n");
+    r = run({"render", tune_path, path});
+    CHECK(r.code == 0);
+    CHECK(r.out.find("wrote " + path + ": 32 notes in 2 instruments, ") == 0);
+    std::filesystem::remove(path);
+    write_text(tune_path, head + sixteen + "end\n" + sixteen + "  note 48 96 E4 0.01\nend\n");
+    r = run({"render", tune_path, path});
+    CHECK(r.code == 1);
+    CHECK(r.err.find("minisynth: cannot play " + tune_path +
+                     ": line 41: this is the 17th note sounding at once in its instrument, counting") == 0);
+    CHECK(!std::filesystem::exists(path));
+    std::filesystem::remove(tune_path);
+}
+
+// A bass and a lead.
+void test_render_the_example_duet(const std::string& path) {
+    const Run r = run({"render", std::string(TUNES_DIR) + "/duet.txt", path});
+    CHECK(r.code == 0);
+    CHECK(r.err.empty());  // nothing over full scale, so no warning
+    CHECK(r.out == "wrote " + path +
+                       ": 15 notes in 2 instruments, 2 bars at 110 beats per minute, 6.26365 s with 1.9 s "
+                       "of release and reverb after the loop, 300655 samples at 48000 per second, 16-bit "
+                       "mono\n");
+
+    // At 110 beats per minute a tick is 272.7 samples. On the fourth beat
+    // of the first bar, from sample 78545, the bass holds a saw on E3 at
+    // 0.3 for 22909 samples and the lead a triangle on D5 at 0.2 for
+    // longer. Each is there with the pitch of its own wave: 2/pi of the
+    // height for a saw and 8/pi^2 for a triangle. The resonance of the
+    // bass raises its pitch to 1.18 times that, the low-pass of the bass
+    // does not touch the lead, and the reverb takes about a twentieth off
+    // both.
+    const std::vector<int> samples = check_header(path, 300655, 48000);
+    if (samples.size() != 300655) return;
+    const std::vector<float> beat = stretch_of(samples, 80000, 101000);
+    const double pi = 3.14159265358979323846;
+    const double bass = level_at(beat.data(), beat.size(), 48000, 164.814);
+    const double lead = level_at(beat.data(), beat.size(), 48000, 587.330);
+    CHECK(std::fabs(bass / (0.3 * 2.0 / pi) - 1.125) <= 0.03);
+    CHECK(std::fabs(lead / (0.2 * 8.0 / (pi * pi)) - 0.945) <= 0.03);
+
+    CHECK(samples.front() == 0 && samples.back() == 0);
+    const int highest = *std::max_element(samples.begin(), samples.end());
+    const int lowest = *std::min_element(samples.begin(), samples.end());
+    CHECK(std::max(highest, -lowest) > 0.5 * 32767.0);
+    CHECK(highest < 0.9 * 32767.0 && lowest > -0.9 * 32767.0);
+}
+
 // A tune saved by an editor that begins the file with a UTF-8 byte-order
 // mark and ends its lines the Windows way plays like the same tune without.
 void test_render_reads_a_tune_with_a_byte_order_mark(const std::string& path, const std::string& other_path,
@@ -1549,7 +1694,8 @@ void test_render_refuses_a_bad_tune_and_writes_nothing(const std::string& path,
              Bad{"minisynth 1\ntempo 120\nbars 2\ninstrument\n  highpass 19000\nend\n",
                  ": line 5: highpass must be a number of Hz from 20 to 18000, not \"19000\""},
              Bad{"minisynth 1\ntempo 120\nbars 2\ninstrument\n  resonance 0.3\nend\n",
-                 ": line 5: \"resonance\" needs a \"cutoff\" line: a tune without one is not filtered"},
+                 ": line 5: \"resonance\" needs a \"cutoff\" line in the same instrument: one without a "
+                 "cutoff is not filtered"},
              Bad{"minisynth 1\ntempo 120\nbars 2\ninstrument\n  cutoff 19\nend\n",
                  ": line 5: cutoff must be a number of Hz from 20 to 18000, not \"19\""},
              Bad{"minisynth 1\ntempo 120\nbars 2\ninstrument\n  note 768 96 C4 0.8\nend\n",
@@ -1650,10 +1796,10 @@ void test_open_shows_the_tune_in_a_window(const std::string& tune_path) {
     CHECK(window.times == 1);
     CHECK(window.title == "minisynth - " + scale);
     CHECK(window.tune.bars == 2);
-    CHECK(window.tune.notes.size() == 8);
-    if (window.tune.notes.size() == 8) {
-        CHECK(window.tune.notes[0].start == 0 && window.tune.notes[0].pitch == 60);
-        CHECK(window.tune.notes[7].start == 672 && window.tune.notes[7].pitch == 72);
+    CHECK(window.tune.instruments[0].notes.size() == 8);
+    if (window.tune.instruments[0].notes.size() == 8) {
+        CHECK(window.tune.instruments[0].notes[0].start == 0 && window.tune.instruments[0].notes[0].pitch == 60);
+        CHECK(window.tune.instruments[0].notes[7].start == 672 && window.tune.instruments[0].notes[7].pitch == 72);
     }
 
     // A note added in the window is printed as the line of a tune file it
@@ -1697,6 +1843,20 @@ void test_open_shows_the_tune_in_a_window(const std::string& tune_path) {
                                  "deleted note 0 96 C4 0.5, 1 note left\n"
                                  "deleted note 672 96 C5 0.5, 0 notes left\n");
 
+    // Of a tune with more than one instrument the window is given all of,
+    // and `open` says that only the first is shown: the bass of the duet.
+    const std::string duet = std::string(TUNES_DIR) + "/duet.txt";
+    FakeWindow two;
+    const Run first = two.run({"open", duet});
+    CHECK(first.code == 0);
+    CHECK(first.err.empty());
+    CHECK(first.out.find("showing " + duet + ": the first of its 2 instruments, 8 notes, 2 bars at 110 "
+                                             "beats per minute; click on the grid") == 0);
+    CHECK(two.tune.instruments.size() == 2);
+    if (two.tune.instruments.size() == 2) {
+        CHECK(two.tune.instruments[0].notes.size() == 8 && two.tune.instruments[1].notes.size() == 7);
+    }
+
     // A tune that cannot be played, with 17 notes at once, can be looked at.
     std::string crowded = "minisynth 1\ntempo 90\nbars 1\ninstrument\n";
     for (int k = 0; k < 17; ++k) crowded += "  note 0 96 C4 0.05\n";
@@ -1706,7 +1866,7 @@ void test_open_shows_the_tune_in_a_window(const std::string& tune_path) {
     const Run many = crowded_window.run({"open", tune_path});
     CHECK(many.code == 0);
     CHECK(has(many, "17 notes, 1 bar at 90 beats per minute"));
-    CHECK(crowded_window.tune.notes.size() == 17);
+    CHECK(crowded_window.tune.instruments[0].notes.size() == 17);
     CHECK(!std::filesystem::exists(tune_path + ".wav"));
     std::filesystem::remove(tune_path);
 
@@ -1823,6 +1983,9 @@ int main() {
     test_render_with_a_reverb(path, other_path, tune_path);
     test_render_the_example_room(path);
     test_render_the_example_bass(path);
+    test_render_adds_up_the_instruments(path, other_path, tune_path);
+    test_render_warns_when_instruments_together_are_clipped(path, tune_path);
+    test_render_the_example_duet(path);
     test_render_reads_a_tune_with_a_byte_order_mark(path, other_path, tune_path);
     std::filesystem::remove(path);
     test_render_refuses_a_bad_tune_and_writes_nothing(path, tune_path, dir);

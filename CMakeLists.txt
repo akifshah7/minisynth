@@ -15,7 +15,7 @@ endif()
 
 add_compile_options(-Wall -Wextra)
 
-add_library(minisynth_core STATIC src/cli.cpp src/delay.cpp src/envelope.cpp src/filter.cpp src/measure.cpp src/note.cpp src/number.cpp src/oscillator.cpp src/render.cpp src/reverb.cpp src/roll.cpp src/tone.cpp src/tune.cpp src/wav.cpp)
+add_library(minisynth_core STATIC src/cli.cpp src/delay.cpp src/engine.cpp src/envelope.cpp src/filter.cpp src/measure.cpp src/note.cpp src/number.cpp src/oscillator.cpp src/render.cpp src/reverb.cpp src/roll.cpp src/tone.cpp src/tune.cpp src/wav.cpp)
 target_include_directories(minisynth_core PUBLIC src)
 
 # The window is the only part that uses SDL, so everything else can be built
@@ -66,6 +66,11 @@ add_test(NAME reverb COMMAND test_reverb)
 add_executable(test_tune tests/test_tune.cpp)
 target_link_libraries(test_tune PRIVATE minisynth_core)
 add_test(NAME tune COMMAND test_tune)
+
+add_executable(test_engine tests/test_engine.cpp)
+target_link_libraries(test_engine PRIVATE minisynth_core)
+target_compile_definitions(test_engine PRIVATE TUNES_DIR="${CMAKE_SOURCE_DIR}/tunes")
+add_test(NAME engine COMMAND test_engine)
 
 add_executable(test_roll tests/test_roll.cpp)
 target_link_libraries(test_roll PRIVATE minisynth_core)

@@ -25,9 +25,11 @@ struct WindowEvents {
     std::function<void()> redrawn;
 };
 
-// Opens a window with the tune's notes drawn as a piano roll, and returns
-// true once the window has been closed, by its close button or the Escape
-// key. Returns false with the reason in `error` if no window could be opened.
+// Opens a window with the notes of the tune's first instrument drawn as a
+// piano roll, and returns true once the window has been closed, by its
+// close button or the Escape key. Returns false with the reason in `error`
+// if no window could be opened. The notes of any other instrument are not
+// shown.
 //
 // Pressing the left mouse button on an empty place of the grid adds a note
 // there, as add_note_at in roll.h describes. Pressing it on a note and
