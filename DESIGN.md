@@ -160,11 +160,12 @@ end
 ### Rules
 
 - An unknown word or a bad value is an error that names the line. Nothing is silently skipped.
-- A missing knob takes its default, in each instrument, whatever another instrument gives it. A knob may be given once in each. The program always writes all 18.
-- `cutoff` and `highpass` are the exceptions. An instrument with no `cutoff` line has no low-pass, and may not have a `resonance` line. An instrument with no `highpass` line has no high-pass. One with neither is not filtered at all. What the program then writes is not decided.
+- A missing knob takes its default, in each instrument, whatever another instrument gives it. A knob may be given once in each. The program always writes every knob it has built, bar the two below.
+- `cutoff` and `highpass` are the exceptions. An instrument with no `cutoff` line has no low-pass, and may not have a `resonance` line. An instrument with no `highpass` line has no high-pass. One with neither is not filtered at all. The program writes neither line for an instrument that has none, and `resonance` only with a `cutoff`; `delay` and `reverb` likewise only for a tune that has them. Each of those lines would change the sound of a tune without it.
 - A note must start before the end of the loop; the reader rejects one that does not. A note written to last beyond the end of the loop is cut off there: it sounds as if it had been written to end with the loop. Release tails still ring past the loop point during playback, over the start of the next pass, and so do the echoes of the delay and the tail of the reverb. Each pass begins on the sample the one before ends on. The first pass begins in silence and is the tune once through.
 - A line whose first non-space character is `#` is a comment. Comments are whole-line only, because `#` also appears in note names. The program does not keep comments when it saves.
 - Instruments are written in the order they were read in. The notes of each are written sorted by start, then pitch.
+- Numbers are written in the fewest digits that are read back as exactly the same value.
 - Loading a file and saving it again gives the same bytes, for a file the program wrote. A byte-order mark and Windows line endings are read but not written back.
 
 ## Testing

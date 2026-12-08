@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(minisynth VERSION 0.1.0 LANGUAGES CXX)
+project(minisynth VERSION 1.0.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -17,6 +17,8 @@ add_compile_options(-Wall -Wextra)
 
 add_library(minisynth_core STATIC src/cli.cpp src/delay.cpp src/engine.cpp src/envelope.cpp src/filter.cpp src/measure.cpp src/note.cpp src/number.cpp src/oscillator.cpp src/render.cpp src/reverb.cpp src/roll.cpp src/tone.cpp src/tune.cpp src/wav.cpp)
 target_include_directories(minisynth_core PUBLIC src)
+# The version the program prints is the one this file gives the project.
+set_source_files_properties(src/cli.cpp PROPERTIES COMPILE_DEFINITIONS MINISYNTH_VERSION="${PROJECT_VERSION}")
 
 # The window is the only part that uses SDL, so everything else can be built
 # and tested without it.
@@ -85,5 +87,6 @@ set_tests_properties(window PROPERTIES TIMEOUT 60)
 add_executable(test_cli tests/test_cli.cpp)
 target_link_libraries(test_cli PRIVATE minisynth_core)
 target_compile_definitions(test_cli PRIVATE SCRATCH_DIR="${CMAKE_SOURCE_DIR}/scratch"
-                                            TUNES_DIR="${CMAKE_SOURCE_DIR}/tunes")
+                                            TUNES_DIR="${CMAKE_SOURCE_DIR}/tunes"
+                                            MINISYNTH_VERSION="${PROJECT_VERSION}")
 add_test(NAME cli COMMAND test_cli)

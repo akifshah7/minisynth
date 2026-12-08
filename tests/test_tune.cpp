@@ -2244,6 +2244,155 @@ void test_a_file_of_two_instruments_is_played() {
     CHECK(can_play(read, error));
 }
 
+bool same_notes(const std::vector<TuneNote>& a, const std::vector<TuneNote>& b) {
+    return a.size() == b.size() &&
+           std::equal(a.begin(), a.end(), b.begin(), [](const TuneNote& x, const TuneNote& y) {
+               return x.start == y.start && x.length == y.length && x.pitch == y.pitch &&
+                      x.velocity == y.velocity;
+           });
+}
+
+// Whether two tunes are the same in everything a file holds, each number
+// to its last bit. The lines the notes were read from are not compared.
+bool same_tune(const Tune& a, const Tune& b) {
+    if (a.tempo != b.tempo || a.bars != b.bars || a.reverb != b.reverb) return false;
+    if (a.delay.has_value() != b.delay.has_value()) return false;
+    if (a.delay && (a.delay->seconds != b.delay->seconds || a.delay->feedback != b.delay->feedback)) return false;
+    if (a.instruments.size() != b.instruments.size()) return false;
+    for (std::size_t k = 0; k < a.instruments.size(); ++k) {
+        const Instrument& x = a.instruments[k];
+        const Instrument& y = b.instruments[k];
+        if (x.osc1_wave != y.osc1_wave || x.amp_attack != y.amp_attack || x.amp_release != y.amp_release ||
+            x.cutoff != y.cutoff || x.resonance != y.resonance || x.highpass != y.highpass ||
+            !same_notes(x.notes, y.notes)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void test_a_tune_is_written_as_its_file() {
+    // Everything a tune can hold, typed with comments, in no order, with a
+    // byte-order mark and Windows line endings.
+    const Tune read = parsed("\xEF\xBB\xBFminisynth 1\r\n# a comment\r\nreverb 1.5\r\nbars 2\r\n"
+                             "delay 0.375 0.4\r\ntempo 97.5\r\n"
+                             "instrument\r\n    note 96 48 F#3 0.25\r\n  amp_release 0.3\r\n"
+                             "  resonance 0.3\r\n  note 0 96 C4 1\r\n  cutoff 800\r\n  highpass 60\r\n"
+                             "  osc1_wave square\r\n  note 0 1000 A0 0\r\n  amp_attack 0.001\r\nend\r\n"
+                             "\r\ninstrument\r\nend\r\n"
+                             "instrument\r\n  osc1_wave sine\r\n  note 767 1 B9 0.5\r\nend\r\n");
+    const std::string written = tune_as_text(read);
+    CHECK(written == "minisynth 1\n"
+                     "tempo 97.5\n"
+                     "bars 2\n"
+                     "delay 0.375 0.4\n"
+                     "reverb 1.5\n"
+                     "\n"
+                     "instrument\n"
+                     "  osc1_wave square\n"
+                     "  highpass 60\n"
+                     "  cutoff 800\n"
+                     "  resonance 0.3\n"
+                     "  amp_attack 0.001\n"
+                     "  amp_release 0.3\n"
+                     "\n"
+                     "  note 0 1000 A0 0\n"
+                     "  note 0 96 C4 1\n"
+                     "  note 96 48 F#3 0.25\n"
+                     "end\n"
+                     "\n"
+                     "instrument\n"
+                     "  osc1_wave saw\n"
+                     "  amp_attack 0.005\n"
+                     "  amp_release 0.3\n"
+                     "end\n"
+                     "\n"
+                     "instrument\n"
+                     "  osc1_wave sine\n"
+                     "  amp_attack 0.005\n"
+                     "  amp_release 0.3\n"
+                     "\n"
+                     "  note 767 1 B9 0.5\n"
+                     "end\n");
+
+    // What was written is read as the same tune, and written again as the
+    // same bytes.
+    const Tune again = parsed(written);
+    CHECK(same_tune(again, read));
+    CHECK(tune_as_text(again) == written);
+    CHECK(render_tune(again) == render_tune(read));
+}
+
+// A line that would change the sound of a tune without it is not written.
+void test_what_a_tune_lacks_is_not_written() {
+    const Tune plain = parsed(tune_text("  note 0 96 C4 0.5\n"));
+    const std::string written = tune_as_text(plain);
+    for (const char* word : {"delay", "reverb", "highpass", "cutoff", "resonance"}) {
+        CHECK(written.find(word) == std::string::npos);
+    }
+    CHECK(same_tune(parsed(written), plain));
+
+    // A cutoff alone comes with the resonance it has, which is none; a
+    // highpass alone brings neither.
+    const std::string cut = tune_as_text(parsed(tune_text("  cutoff 18000\n")));
+    CHECK(cut.find("  cutoff 18000\n  resonance 0\n") != std::string::npos);
+    CHECK(cut.find("highpass") == std::string::npos);
+    const std::string high = tune_as_text(parsed(tune_text("  highpass 20\n")));
+    CHECK(high.find("  highpass 20\n") != std::string::npos);
+    CHECK(high.find("cutoff") == std::string::npos && high.find("resonance") == std::string::npos);
+
+    // A delay with no feedback is still a delay line.
+    Tune silent_delay = plain;
+    silent_delay.delay = TuneDelay{0.001, 0.0};
+    CHECK(tune_as_text(silent_delay).find("bars 2\ndelay 0.001 0\n") != std::string::npos);
+    CHECK(same_tune(parsed(tune_as_text(silent_delay)), silent_delay));
+}
+
+// Every number is read back as the value it was, however many digits that
+// takes, and is written in no more than it takes.
+void test_numbers_are_written_to_be_read_back_exactly() {
+    Tune tune;
+    tune.tempo = 400.0 / 3.0;
+    tune.bars = 64;
+    tune.delay = TuneDelay{2.0 / 3.0, 0.1 + 0.2};
+    tune.reverb = 10.0 / 7.0;
+    tune.instruments.resize(2);
+    tune.instruments[0].osc1_wave = Wave::Triangle;
+    tune.instruments[0].amp_attack = 1.0 / 300.0;
+    tune.instruments[0].amp_release = 4.999999999999999;
+    tune.instruments[0].cutoff = 17999.999999999996;
+    tune.instruments[0].resonance = 1.0 / 3.0;
+    tune.instruments[0].highpass = 20.000000000000004;
+    tune.instruments[0].notes = {{0, 1, 12, 1.0 / 3.0, 0}, {24575, 1000000000, 131, 0.1 + 0.2, 0}};
+    tune.instruments[1].amp_attack = 0.001;
+    tune.instruments[1].amp_release = 5.0;
+    tune.instruments[1].notes = {{96, 24, 69, 0.8, 0}};
+
+    const std::string written = tune_as_text(tune);
+    const Tune read = parsed(written);
+    CHECK(same_tune(read, tune));
+    CHECK(tune_as_text(read) == written);
+
+    CHECK(written.find("tempo 133.33333333333334\n") != std::string::npos);
+    CHECK(written.find("delay 0.6666666666666666 0.30000000000000004\n") != std::string::npos);
+    CHECK(written.find("  note 24575 1000000000 B9 0.30000000000000004\n") != std::string::npos);
+    CHECK(written.find("  amp_attack 0.001\n  amp_release 5\n\n  note 96 24 A4 0.8\nend\n") != std::string::npos);
+}
+
+// The notes are written by start, then pitch, whatever order they are in,
+// and two that are the same in both in the order they are in.
+void test_notes_are_written_in_order() {
+    Tune tune = parsed(tune_text(""));
+    tune.instruments[0].notes = {{96, 24, 64, 0.5, 0}, {0, 48, 72, 0.5, 0}, {96, 24, 60, 0.1, 0},
+                                 {0, 96, 60, 0.5, 0},  {96, 12, 60, 0.2, 0}};
+    const std::string written = tune_as_text(tune);
+    CHECK(written.find("\n  note 0 96 C4 0.5\n  note 0 48 C5 0.5\n  note 96 24 C4 0.1\n"
+                       "  note 96 12 C4 0.2\n  note 96 24 E4 0.5\nend\n") != std::string::npos);
+    // The tune itself is left as it was.
+    CHECK(tune.instruments[0].notes[0].pitch == 64);
+    CHECK(tune_as_text(parsed(written)) == written);
+}
+
 int main() {
     test_reads_tempo_bars_knobs_and_notes();
     test_each_wave_name();
@@ -2350,5 +2499,10 @@ int main() {
     test_a_repeat_in_another_instrument_stops_nothing();
     test_delay_and_reverb_take_all_the_instruments();
     test_a_file_of_two_instruments_is_played();
+
+    test_a_tune_is_written_as_its_file();
+    test_what_a_tune_lacks_is_not_written();
+    test_numbers_are_written_to_be_read_back_exactly();
+    test_notes_are_written_in_order();
     return check_result();
 }

@@ -4,6 +4,7 @@
 
 #include <SDL.h>
 
+#include <algorithm>
 #include <cstring>
 
 namespace {
@@ -22,11 +23,14 @@ bool has_no_screen() {
 // The piano roll of a tune in an open window.
 class RollWindow {
 public:
-    RollWindow(SDL_Window* window, const Tune& tune)
+    RollWindow(SDL_Window* window, const std::string& title, const Tune& tune)
         : window_(window),
+          title_(title),
+          tune_(tune),
           // Of the first instrument only: the window has no way to show
           // or choose another yet.
           notes_(tune.instruments.empty() ? std::vector<TuneNote>{} : tune.instruments.front().notes),
+          saved_notes_(notes_),
           // Fitted once, so that the rows stay where they are as notes are added.
           layout_(fit_roll(notes_, loop_ticks(tune), kWindowWidth, kWindowHeight)),
           image_(draw_roll(notes_, layout_)) {}
@@ -73,6 +77,33 @@ public:
 
     std::size_t note_count() const { return notes_.size(); }
 
+    // The tune the window was given, with the notes as they are now.
+    Tune tune() const {
+        Tune edited = tune_;
+        // A tune that came with no instrument gets one to hold the notes.
+        if (edited.instruments.empty()) edited.instruments.emplace_back();
+        edited.instruments.front().notes = notes_;
+        return edited;
+    }
+
+    // The notes as they are now have been saved.
+    void saved() { saved_notes_ = notes_; }
+
+    // Puts a star at the end of the window's title while the notes are not
+    // the ones that were saved last, or that the window was given if none
+    // have been, and takes it away when they are again.
+    void show_whether_saved() {
+        const bool unsaved =
+            !std::equal(notes_.begin(), notes_.end(), saved_notes_.begin(), saved_notes_.end(),
+                        [](const TuneNote& a, const TuneNote& b) {
+                            return a.start == b.start && a.length == b.length && a.pitch == b.pitch &&
+                                   a.velocity == b.velocity;
+                        });
+        if (unsaved == starred_) return;
+        starred_ = unsaved;
+        SDL_SetWindowTitle(window_, (unsaved ? title_ + kUnsavedMark : title_).c_str());
+    }
+
     // The mouse moved to a pixel, which may be outside the window. Returns
     // whether that changed a note that is being dragged; the picture shows
     // it the next time it is presented.
@@ -96,7 +127,11 @@ public:
 
 private:
     SDL_Window* window_;
+    std::string title_;            // without the star
+    Tune tune_;                    // as it was given; its first instrument's notes are not kept up
     std::vector<TuneNote> notes_;  // the window's own, edited freely
+    std::vector<TuneNote> saved_notes_;  // as they were when last saved, or given
+    bool starred_ = false;         // the title has the star
     RollLayout layout_;
     Image image_;
     bool stale_ = false;  // the notes have changed since the picture was drawn
@@ -127,7 +162,10 @@ bool run(RollWindow& roll, const WindowEvents& events) {
         do {
             if (event.type == SDL_QUIT) return true;
             if (event.type == SDL_KEYDOWN && event.key.keysym.sym == SDLK_ESCAPE) return true;
-            if (event.type == SDL_WINDOWEVENT && event.window.event == SDL_WINDOWEVENT_EXPOSED) {
+            if (event.type == SDL_KEYDOWN && event.key.keysym.sym == SDLK_s &&
+                (event.key.keysym.mod & KMOD_CTRL) != 0 && event.key.repeat == 0) {
+                if (events.save_asked && events.save_asked(roll.tune())) roll.saved();
+            } else if (event.type == SDL_WINDOWEVENT && event.window.event == SDL_WINDOWEVENT_EXPOSED) {
                 redraw = true;
             } else if (event.type == SDL_MOUSEBUTTONDOWN && event.button.button == SDL_BUTTON_LEFT) {
                 // In case the last drag ended where the window was not told.
@@ -152,6 +190,7 @@ bool run(RollWindow& roll, const WindowEvents& events) {
                 put_down();
             }
         } while (SDL_PollEvent(&event) == 1);
+        roll.show_whether_saved();
         if (redraw) {
             if (!roll.present()) return false;
             if (events.redrawn) events.redrawn();
@@ -175,7 +214,7 @@ bool show_tune(const Tune& tune, const std::string& title, const WindowEvents& e
     SDL_Window* window = SDL_CreateWindow(title.c_str(), SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
                                           kWindowWidth, kWindowHeight, 0);
     if (window != nullptr) {
-        RollWindow roll(window, tune);
+        RollWindow roll(window, title, tune);
         ok = run(roll, events);
     }
     if (!ok) error = SDL_GetError();

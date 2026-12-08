@@ -2,6 +2,184 @@
 
 ## 2026-12-08
 
+### End of the day: saving, and what 1.0 is
+
+Where things stand after the work that came after the end-of-day summary for instruments and the engine further down. The four entries below this one, newest first, have the detail.
+
+The day's work began from a read-through of the code, on the understanding that the program was nearly complete. It was not: the window could neither save nor be heard, 6 of the 18 knobs were built, and the example tune of `DESIGN.md` was refused. So 1.0 was made smaller, and the window was given a way to save.
+
+| Built | What it is | Where it is used |
+|---|---|---|
+| A tune file writer | `tune_as_text` and `write_tune` in `src/tune.cpp`: the file of a tune, read back as the same tune | Ctrl+S in the window |
+| Save from the window | Ctrl+S writes the whole tune back to the file it was opened from | `open` |
+| A star in the title | The title ends in ` *` while the notes are not the ones last saved | `open` |
+| The version and `--help` | 1.0.0, written once in `CMakeLists.txt`; the help has every command, the tune file and the window | `minisynth` with no arguments, `--help`, `-h` |
+| `README.md` | Written afresh: the commands, the tune file line for line, the mouse and keys of the window | |
+
+Where things stand:
+
+- A rebuild from nothing gives no compiler warnings and all thirteen CTest programs pass, twice over, in 13 and 15 seconds. They pass in a build with `-DCMAKE_BUILD_TYPE=Debug` as well, in 70 seconds, 38 of them `test_engine`. Nothing was failing at the end of the day, so nothing was fixed.
+- Against a build of the last commit, made for the comparison: the seven tunes in `tunes/` write the same WAV bytes and `render` prints the same lines for them, 20 test tones, five of each wave, are the same bytes, and the big tune is the same bytes, rendered in 3.8 s. That build prints `minisynth` with no arguments and ends `--help` with 2.
+- The work is in the folder and not committed, and nothing is tagged 1.0.0.
+
+Decided:
+
+- 1.0 is the renderer and the piano roll as it is. Live playback is dropped, and so are the 12 knobs that are not built.
+- An editor has to save: Ctrl+S, and a star in the title for changes that are not saved.
+- A save is the whole tune, and writes no line that would change the sound of a tune without it.
+- The star goes by the notes against the ones last saved, not by a count of changes.
+- The version is written once, and the program prints it.
+- No more new features before 1.0.
+
+Found on the way:
+
+- One note is enough to clip a file. A square with its pitch on the cutoff, at a resonance of 1 and a velocity of 0.8, renders at 16.1 times full scale with 57797 samples clipped, and `render` ends with 0 after its warning.
+- A note added in the window is loud in an instrument with resonance. One added to the bass of `tunes/duet.txt` at the 0.8 the window gives it, and saved, took the render from a peak of 0.79 of full scale to 1.93.
+- The version was written in one place, `CMakeLists.txt`, as 0.1.0, and the program printed none. `--help` was taken for a command that does not exist.
+- With only the six knobs that are built, the example tune of `DESIGN.md` clips, at 1.91 of full scale. The example in `README.md` has lower velocities and peaks at 0.70.
+- `xdotool key --window … Escape` ends with a `BadWindow` error: the window closes when the key goes down, and the key going up is sent to a window that is gone. `keydown` gives none.
+
+Changed in the design, and now in `DESIGN.md`:
+
+- What the program writes: every knob it has built, `highpass`, `cutoff`, `resonance`, `delay` and `reverb` only where the tune has them, and numbers in the fewest digits that are read back exactly. It had the program always write all 18 knobs.
+- Nothing else. It still describes live playback and all 18 knobs.
+
+New in `FEATURES.md` today, besides what the four entries below list:
+
+- Ticked under "To decide": what 1.0 is, what a save writes, what the star goes by, where the version is written, and what a wrong command line prints.
+- New under "To decide", open: what becomes of `DESIGN.md`, what the reader says of a dropped knob, whether `render` ends with 0 when the file is clipped, whether `open` ends with 1 when a save failed, what Ctrl+S does in the middle of a drag, where the star goes in the title, and whether there is a `--version`.
+- Added to the question of the velocity of a note added with a click: the duet that clipped.
+- New under "Later": a check that the example in `README.md` plays, and the `BadWindow` error.
+- The file now has 141 items ticked, 85 open and 18 dropped.
+
+Not done, and next for 1.0:
+
+- `DESIGN.md` cut down to what 1.0 is, or marked as the larger design it was.
+- The reader's `is not built yet` for a knob that is dropped.
+- A commit, and a tag.
+
+Known limits:
+
+- Nobody has heard any of it. Every number above was measured from samples.
+- The window makes no sound, shows the first instrument only, has no undo and closes without asking.
+- Saving a file that was typed drops its comments.
+- Nothing keeps a tune under full scale.
+
+### Live playback and the knobs that are not built, dropped from 1.0
+
+`FEATURES.md` now says what of the design is out of 1.0. Nothing in the program changed.
+
+- 18 items are marked `[-]`, each with a short reason after "Dropped from 1.0:", and the top of the file says what the mark means.
+- Live playback, 11 items: the four under Live playback, the play line and hearing the notes from the window, the two checks of live output and of the play line, and three questions under "To decide" that only live playback raises.
+- The knobs that are not built, 7 items: the second oscillator, decay and sustain, the envelope amount of the filter, the reader for the other 12 knobs, rendering with the whole instrument, the measured checks for those knobs, and the question of what osc 2 does near half the sample rate.
+- The item of measured checks still to build was two things. The checks for the dropped knobs are marked, and those for taking a voice and for headroom are an open item of their own.
+- Every other open item is as it was, 78 of them. Among them are some that touch what is dropped: the 18 patch knobs in the window, the master level, the knob defaults and the range of the envelope amount, and the shape of decay and release.
+
+Known limits:
+
+- The reader still says a dropped knob `is not built yet`.
+- `DESIGN.md` is unchanged and still describes live playback and all 18 knobs.
+
+### Version 1.0.0, `--help` and the README
+
+The version is 1.0.0, and the program, its help and `README.md` now describe what it does: every command, the tune file and the window.
+
+Changed:
+
+- `CMakeLists.txt` gives the project the version 1.0.0, where it had 0.1.0. That was the only place a version was written, and the program printed none.
+- `minisynth` with no arguments prints `minisynth 1.0.0` and `minisynth --help lists the commands`, where it printed `minisynth`. The number comes from `CMakeLists.txt`, so it is written once.
+- `minisynth --help` used to be taken for a command that does not exist: it printed the commands on the error output and ended with 2. It now prints the help on the standard output and ends with 0, and so does `-h`.
+- The commands printed for a wrong command line no longer describe the mouse in the window, which the help does, and list `--help`.
+- `README.md` is written afresh. It began "So far it can only" and was a list of example commands.
+
+Added:
+
+- The help: the version and what the program is, the commands as before, every line of a tune file with its range and what a tune has without it, the rules of the file, and what the mouse and the keys do in the window. The ranges and defaults are printed from the same numbers the reader checks against.
+- `README.md`: how to build, a table of the commands and a section on each with its values, ranges and exit codes, the tunes in `tunes/`, the tune file with an example and a table of its lines, the window with a table of the mouse and keys and what saving does, the tests, and where to read more.
+- Help checks in `test_cli`, and a tune with every line the help lists that is played.
+
+Measured:
+
+- Every example command in `README.md` was run and wrote its file, and the two that are refused on purpose, a length of 601 seconds and a rate of 7999, ended with 2 and wrote none.
+- The example tune in `README.md` renders with no warning and peaks at 0.70 of full scale. As first written, with the velocities of the example in `DESIGN.md`, it peaked at 1.91 and was clipped.
+- The widest line of the help is 141 characters, one that was in the commands before. The new sections keep to 114.
+
+Known limits:
+
+- There is no `--version`: the version is in the first line of what `minisynth` and `minisynth --help` print.
+- `README.md` describes the six knobs that are built. `DESIGN.md` still describes 18, its example tune is still refused, and it still says "Almost nothing here is built yet"; it and `FEATURES.md` have not been cut down to what 1.0 is.
+
+### A star in the title for changes that are not saved
+
+Nothing in the window said whether its notes were saved, or whether a Ctrl+S had worked. The title now ends in ` *` while there are changes that are not saved.
+
+Added:
+
+- The title is `minisynth - tunes/duet.txt *` while the notes in the window are not the ones that were last saved, or that the tune was opened with if none have been. It is `minisynth - tunes/duet.txt` otherwise.
+- The star comes with the first change, also in the middle of a drag, and goes after a save that worked.
+- It is the notes that are compared, not a count of changes: deleting a note and adding the same one again, or dragging a note away and back, takes the star away again.
+- After a save that failed the star stays.
+- Star checks in `test_window`, on the title the window has at each redraw.
+
+Measured, with `xdotool getwindowname` in the window of a copy of `tunes/duet.txt` under `xvfb-run`:
+
+- No star as the window opened. A click that added a note put it there, and Ctrl+S took it away.
+- A second note put it back. With the file made read-only, Ctrl+S printed `could not save scratch/duet.txt: the file could not be opened for writing` and the star stayed. With the file writable again, Ctrl+S took it away.
+- A right click that deleted the second note put the star back, and a click that added the same note again took it away.
+
+Changed:
+
+- `save_asked` in `WindowEvents` returns whether the tune was saved, and `open` says so to the window.
+- The usage text mentions the star.
+
+Known limits:
+
+- The star is at the end of the title, where a long path can push it out of sight on a narrow title bar.
+- A save that fails when there were no changes shows nothing in the window. `open` prints the reason.
+- The window still closes at once, star or no star.
+
+### Saving from the window with Ctrl+S
+
+The piano roll could add, move, stretch and delete notes, and lost all of it when the window closed. Ctrl+S now writes the tune back to the file it was opened from.
+
+Added:
+
+- A tune file writer: `tune_as_text` and `write_tune` in `src/tune.cpp`. It writes what the reader reads, so the file is read back as the same tune.
+  - The tempo and the bars, then `delay` and `reverb` if the tune has them, then each instrument: `osc1_wave`, `amp_attack` and `amp_release` always, `highpass` and `cutoff` only where the instrument has them, `resonance` with its `cutoff`, and the notes sorted by start, then pitch.
+  - Every number in the fewest digits that are read back as exactly the same value: 120 as `120`, a third as `0.3333333333333333`.
+  - Comments, a byte-order mark and Windows line endings are not kept.
+- Pressing S with Ctrl held in the window saves: the notes of the first instrument as they are in the window, and the other instruments, the tempo, the bars, the delay and the reverb as they were read.
+- `open` prints `saved tunes/duet.txt: 16 notes in 2 instruments` for each save, and `could not save …` with the reason on the error output when the file cannot be written. The window stays open either way.
+- The window itself writes no file. It hands the tune to `open` through `save_asked` in `WindowEvents`.
+- Writer checks in `test_tune`, Ctrl+S checks in `test_window`, and saving to a file in `test_cli`.
+
+Measured, with `xdotool` in the window of a copy of `tunes/duet.txt` under `xvfb-run`:
+
+- A click on the pixel 700 across and 150 down printed `added note 504 24 F#3 0.8`. The S key alone then printed nothing and left the file as it was. Ctrl+S printed `saved scratch/duet.txt: 16 notes in 2 instruments`.
+- The file then held the nine notes of the bass, the new one between those on ticks 480 and 576, and the seven of the lead, with `reverb 0.8` and the knobs of both instruments, and no comments.
+- A second click after the save printed `added note 264 24 A#2 0.8`, and that note was not in the file when the window had closed.
+- Each of the seven tunes in `tunes/`, saved as it is, renders to the same WAV bytes as the file that was typed, and saved a second time is the same bytes as the first save.
+
+Changed:
+
+- The line `open` prints when the window is up, and the usage text, mention Ctrl+S.
+- `DESIGN.md` had the program always write all 18 knobs, and left open what it writes for an instrument without a `cutoff` or `highpass`. It now says the lines are left out where the tune has none, since each would change the sound, and that numbers are written to be read back exactly.
+
+Decided:
+
+- 1.0 is the smaller scope: the renderer and the piano roll as it is, with no live playback. `DESIGN.md` and `FEATURES.md` have not been cut down to that yet.
+- The writer writes no line that would change the sound of a tune without it.
+- A save is the whole tune, not only the instrument the window shows.
+- A note that is being dragged when Ctrl+S is pressed is saved where it is at that moment.
+
+Known limits, listed in `FEATURES.md` under "To decide":
+
+- Saving a file that was typed drops its comments, without asking. All seven tunes in `tunes/` have comments.
+- Nothing in the window shows that there are changes not saved, that a save went through or that it failed. The lines `open` prints are the only sign.
+- The window still closes at once, and what was changed since the last save is lost.
+- The file is written over in place, so a disk that fills up halfway leaves it cut short.
+- Only the notes of the first instrument can be changed, and there is still no undo.
+
 ### End of the day: instruments and the engine
 
 Where things stand after the work that came after the end-of-day summary for speed further down. The three entries below this one, newest first, have the detail.

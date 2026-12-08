@@ -1,11 +1,15 @@
 #include "cli.h"
 
+#include "delay.h"
 #include "envelope.h"
+#include "filter.h"
 #include "measure.h"
 #include "note.h"
 #include "number.h"
 #include "oscillator.h"
 #include "render.h"
+#include "reverb.h"
+#include "roll.h"
 #include "tone.h"
 #include "tune.h"
 #include "wav.h"
@@ -75,14 +79,16 @@ bool parse_loudness(const std::string& text, double& loudness) {
     return true;
 }
 
-int usage(std::ostream& err) {
+// The commands and what each takes, as the usage and the help both list
+// them.
+void print_commands(std::ostream& out) {
     const char* indent = "usage: ";
     for (const Tone& kind : kTones) {
-        err << indent << "minisynth " << kind.name
+        out << indent << "minisynth " << kind.name
             << " <file.wav> [pitch] [seconds] [loudness] [rate] [--attack <seconds>]\n";
         indent = "       ";
     }
-    err << "           writes that wave, faded in and out over " << kFadeSeconds * 1000.0
+    out << "           writes that wave, faded in and out over " << kFadeSeconds * 1000.0
         << " ms: " << kDefaultPitchHz << " Hz, " << kDefaultSeconds
         << " second, loudness " << kDefaultLoudness << " (of 0 to 1) and " << kDefaultSampleRate
         << " samples per second unless given\n"
@@ -93,12 +99,122 @@ int usage(std::ostream& err) {
         << "           plays a tune file once through into a WAV file, all its instruments together\n"
         << "       minisynth open <tune.txt>\n"
         << "           shows the notes of a tune file as a piano roll in a window, those of its first instrument\n"
-        << "           if it has more than one; a click on the grid adds a note, dragging a note moves it,\n"
-        << "           dragging its right edge stretches it and a right click on it deletes it, which is printed\n"
-        << "           and not saved\n"
+        << "           if it has more than one, to be changed with the mouse and saved with Ctrl+S\n"
         << "       minisynth info <file.wav>\n"
-        << "           prints the length, peak and strongest pitch of a WAV file\n";
+        << "           prints the length, peak and strongest pitch of a WAV file\n"
+        << "       minisynth --help\n"
+        << "           prints all of this, what is in a tune file and what the mouse and the keys do in the window\n";
+}
+
+// What is printed for a command line that is wrong.
+int usage(std::ostream& err) {
+    print_commands(err);
     return 2;
+}
+
+// One row of the help: what is written or done, and what it means, in two
+// columns. A meaning too long for its line goes on under itself, and
+// something too long for the first column has the second under it.
+void print_row(std::ostream& out, const std::string& what, const std::string& meaning) {
+    constexpr std::size_t kColumn = 34;
+    constexpr std::size_t kWidth = 76;  // of the second column
+    const std::string under = "\n    " + std::string(kColumn, ' ');
+    out << "    " << what;
+    if (what.size() + 2 > kColumn) {
+        out << under;
+    } else {
+        out << std::string(kColumn - what.size(), ' ');
+    }
+    std::istringstream words(meaning);
+    std::size_t used = 0;
+    for (std::string word; words >> word;) {
+        if (used > 0 && used + 1 + word.size() > kWidth) {
+            out << under;
+            used = 0;
+        }
+        if (used > 0) {
+            out << ' ';
+            ++used;
+        }
+        out << word;
+        used += word.size();
+    }
+    out << "\n";
+}
+
+std::string range(double low, double high) {
+    std::ostringstream text;
+    text << low << " to " << high;
+    return text.str();
+}
+
+int help(std::ostream& out) {
+    const Instrument defaults;
+    std::ostringstream attack;
+    attack << defaults.amp_attack;
+    std::ostringstream release;
+    release << defaults.amp_release;
+    std::ostringstream resonance;
+    resonance << defaults.resonance;
+
+    out << "minisynth " << MINISYNTH_VERSION
+        << ": plays a tune file into a WAV file, and shows it as a piano roll to be changed with the mouse\n\n";
+    print_commands(out);
+
+    out << "\nthe tune file: plain text, one of these to a line\n";
+    print_row(out, "minisynth 1", "the first line of every tune file: its format, not the version of the program");
+    print_row(out, "tempo <beats per minute>", range(kMinTempo, kMaxTempo));
+    print_row(out, "bars <count>",
+              "the length of the loop: " + range(kMinBars, kMaxBars) + " bars of " +
+                  std::to_string(kBeatsPerBar) + " beats");
+    print_row(out, "delay <seconds> <feedback>",
+              "echoes of everything the tune plays, " + range(kMinDelaySeconds, kMaxDelaySeconds) +
+                  " seconds apart, each at " + range(kMinDelayFeedback, kMaxDelayFeedback) +
+                  " of the level of the one before; none unless given");
+    print_row(out, "reverb <seconds>",
+              "a reverb over everything, echoes included, that takes " +
+                  range(kMinReverbSeconds, kMaxReverbSeconds) + " seconds to die away; none unless given");
+    print_row(out, "instrument", "begins an instrument; a tune has one or more, and they play together");
+    print_row(out, "  osc1_wave <wave>", "its wave: saw, square, triangle or sine; saw unless given");
+    print_row(out, "  highpass <Hz>",
+              "a high-pass filter at " + range(kMinCutoffHz, kMaxCutoffHz) + " Hz; none unless given");
+    print_row(out, "  cutoff <Hz>",
+              "a low-pass filter at " + range(kMinCutoffHz, kMaxCutoffHz) + " Hz; none unless given");
+    print_row(out, "  resonance <amount>",
+              "how far the low-pass raises what lies near its cutoff, " + range(kMinResonance, kMaxResonance) +
+                  "; only with a cutoff, and " + resonance.str() + " unless given");
+    print_row(out, "  amp_attack <seconds>",
+              "how long each note takes to reach its level, " + range(kMinAttackSeconds, kMaxAttackSeconds) +
+                  "; " + attack.str() + " unless given");
+    print_row(out, "  amp_release <seconds>",
+              "how long each note takes to die away after its length, " +
+                  range(kMinReleaseSeconds, kMaxReleaseSeconds) + "; " + release.str() + " unless given");
+    print_row(out, "  note <start> <length> <pitch> <velocity>",
+              "a note: its start and length in ticks, " + std::to_string(kTicksPerBeat) + " to a beat and " +
+                  std::to_string(kTicksPerBeat / 4) + " to a sixteenth; its pitch as a name from C0 to B9 such as "
+                  "A4 or C#3; its velocity, which is its loudness, 0 to 1");
+    print_row(out, "end", "ends the instrument");
+    out << "  the first line, the tempo, the bars and an instrument are needed; after the first line the order is free,\n"
+        << "  with the knobs and notes of an instrument between its \"instrument\" and its \"end\" and the rest outside\n"
+        << "  a note starts before the end of the loop, and one that lasts beyond it is cut off there\n"
+        << "  an instrument sounds up to " << kVoices
+        << " notes at once, counting those still dying away; render refuses a tune with more\n"
+        << "  a line that begins with # is a comment and an empty line is skipped; anything else is refused, with the\n"
+        << "  number of its line\n";
+
+    out << "\nthe window of open: the notes of the first instrument, time to the right and pitch upward\n";
+    std::ostringstream velocity;
+    velocity << kRollNewVelocity;
+    print_row(out, "left click on an empty place", "adds a note a sixteenth long, at velocity " + velocity.str());
+    print_row(out, "drag a note", "moves it, by sixteenths and from row to row");
+    print_row(out, "drag the right end of a note", "makes it longer or shorter, by sixteenths");
+    print_row(out, "right click on a note", "deletes it");
+    print_row(out, "Ctrl+S", "writes the tune back to its file, without its comments");
+    print_row(out, "Escape, or closing the window", "quits without asking: changes that are not saved are lost");
+    out << "  a " << (kUnsavedMark + 1)
+        << " at the end of the title says there are changes that are not saved\n"
+        << "  each change and each save is printed; the window makes no sound, so render the tune to hear it\n";
+    return 0;
 }
 
 // What the options of a wave command asked for.
@@ -306,7 +422,8 @@ int run_open(const std::vector<std::string>& args, std::ostream& out, std::ostre
         out << notes << (notes == 1 ? " note, " : " notes, ") << tune.bars
             << (tune.bars == 1 ? " bar at " : " bars at ") << tune.tempo
             << " beats per minute; click on the grid to add a note, drag a note to move it or its right edge"
-               " to stretch it, right-click a note to delete it, close the window or press Escape to quit"
+               " to stretch it, right-click a note to delete it, press Ctrl+S to save, close the window or"
+               " press Escape to quit"
             << std::endl;
     };
     // A note as a line of a tune file.
@@ -325,6 +442,21 @@ int run_open(const std::vector<std::string>& args, std::ostream& out, std::ostre
     events.note_deleted = [&](const TuneNote& note, std::size_t notes_left) {
         out << "deleted " << as_line(note) << ", " << notes_left << (notes_left == 1 ? " note" : " notes")
             << " left" << std::endl;
+    };
+    // The tune goes back to the file it was read from, whole: the notes of
+    // the first instrument as the window has them and the rest as it was.
+    events.save_asked = [&](const Tune& edited) {
+        std::string reason;
+        if (!write_tune(tune_path, edited, reason)) {
+            err << "minisynth: could not save " << tune_path << ": " << reason << std::endl;
+            return false;
+        }
+        std::size_t saved = 0;
+        for (const Instrument& instrument : edited.instruments) saved += instrument.notes.size();
+        out << "saved " << tune_path << ": " << saved << (saved == 1 ? " note" : " notes");
+        if (edited.instruments.size() > 1) out << " in " << edited.instruments.size() << " instruments";
+        out << std::endl;
+        return true;
     };
     if (!show_tune(tune, "minisynth - " + tune_path, events, error)) {
         err << "minisynth: could not open a window: " << error << "\n";
@@ -395,9 +527,10 @@ int run_info(const std::vector<std::string>& args, std::ostream& out, std::ostre
 int run_command_line(const std::vector<std::string>& args, std::ostream& out, std::ostream& err,
                      const ShowTune& show_tune) {
     if (args.empty()) {
-        out << "minisynth\n";
+        out << "minisynth " << MINISYNTH_VERSION << "\nminisynth --help lists the commands\n";
         return 0;
     }
+    if (args[0] == "--help" || args[0] == "-h") return help(out);
     for (const Tone& kind : kTones) {
         if (args[0] == kind.name) return run_tone(kind, args, out, err);
     }

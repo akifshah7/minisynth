@@ -255,7 +255,7 @@ void check_wave_tone(const WaveCommand& wave, const std::string& path, std::size
 void test_no_arguments() {
     const Run r = run({});
     CHECK(r.code == 0);
-    CHECK(r.out == "minisynth\n");
+    CHECK(r.out == std::string("minisynth ") + MINISYNTH_VERSION + "\nminisynth --help lists the commands\n");
     CHECK(r.err.empty());
 }
 
@@ -1758,6 +1758,8 @@ struct FakeWindow {
     std::vector<std::pair<TuneNote, TuneNote>> dragged;  // and notes it then says were moved
     std::vector<std::pair<TuneNote, TuneNote>> pulled;   // and notes it then says were stretched
     std::vector<std::pair<TuneNote, std::size_t>> removed;  // and notes it then says were deleted
+    // And what it does after that, with the tune it was shown.
+    std::function<void(const Tune& shown, const WindowEvents& events)> then;
 
     Run run(const std::vector<std::string>& args) {
         std::ostringstream out;
@@ -1773,6 +1775,7 @@ struct FakeWindow {
                 for (const auto& [from, to] : dragged) events.note_moved(from, to);
                 for (const auto& [from, to] : pulled) events.note_stretched(from, to);
                 for (const auto& [note, left] : removed) events.note_deleted(note, left);
+                if (then) then(shown, events);
                 return true;
             }
             error = fail_with;
@@ -1792,7 +1795,7 @@ void test_open_shows_the_tune_in_a_window(const std::string& tune_path) {
     CHECK(r.out == "showing " + scale +
                        ": 8 notes, 2 bars at 120 beats per minute; click on the grid to add a note, "
                        "drag a note to move it or its right edge to stretch it, right-click a note to delete "
-                       "it, close the window or press Escape to quit\n");
+                       "it, press Ctrl+S to save, close the window or press Escape to quit\n");
     CHECK(window.times == 1);
     CHECK(window.title == "minisynth - " + scale);
     CHECK(window.tune.bars == 2);
@@ -1872,10 +1875,114 @@ void test_open_shows_the_tune_in_a_window(const std::string& tune_path) {
 
     const std::string usage = run({"bogus"}).err;
     CHECK(usage.find("minisynth open <tune.txt>") != std::string::npos);
-    CHECK(usage.find("a click on the grid adds") != std::string::npos);
-    CHECK(usage.find("dragging a note moves it") != std::string::npos);
-    CHECK(usage.find("dragging its right edge stretches it") != std::string::npos);
-    CHECK(usage.find("click on it deletes it") != std::string::npos);
+    CHECK(usage.find("to be changed with the mouse and saved with Ctrl+S") != std::string::npos);
+}
+
+std::string text_of(const std::string& path) {
+    const std::vector<unsigned char> bytes = read_file(path);
+    return std::string(bytes.begin(), bytes.end());
+}
+
+void test_open_saves_the_tune_to_its_file(const std::string& path, const std::string& other_path,
+                                          const std::string& tune_path) {
+    // A window that asks for the tune to be saved as it was shown writes it
+    // back to the file it came from: the same tune, without its comments.
+    const std::string duet = std::string(TUNES_DIR) + "/duet.txt";
+    std::filesystem::copy_file(duet, tune_path, std::filesystem::copy_options::overwrite_existing);
+    FakeWindow unchanged;
+    // The window is told that the tune was saved.
+    unchanged.then = [](const Tune& shown, const WindowEvents& events) { CHECK(events.save_asked(shown)); };
+    Run r = unchanged.run({"open", tune_path});
+    CHECK(r.code == 0);
+    CHECK(r.err.empty());
+    CHECK(r.out.find("showing " + tune_path + ": the first of its 2 instruments, 8 notes") == 0);
+    CHECK(r.out.find(" to quit\nsaved " + tune_path + ": 15 notes in 2 instruments\n") != std::string::npos);
+    const std::string saved = text_of(tune_path);
+    CHECK(saved != text_of(duet));
+    CHECK(saved.find("minisynth 1\ntempo 110\nbars 2\nreverb 0.8\n\ninstrument\n  osc1_wave saw\n"
+                     "  cutoff 400\n  resonance 0.3\n  amp_attack 0.005\n  amp_release 0.08\n\n  note ") == 0);
+    CHECK(saved.find("\n#") == std::string::npos);
+    // It plays as the file that was typed does.
+    CHECK(run({"render", duet, path}).code == 0);
+    CHECK(run({"render", tune_path, other_path}).code == 0);
+    CHECK(read_file(path) == read_file(other_path));
+
+    // Opened and saved again, the file the program wrote is the same bytes.
+    r = unchanged.run({"open", tune_path});
+    CHECK(r.code == 0);
+    CHECK(text_of(tune_path) == saved);
+
+    // What was changed in the window is in the file: a note added to the
+    // first instrument and one taken from it, the second left alone. Saved
+    // twice, it is written twice.
+    FakeWindow edited;
+    edited.then = [](const Tune& shown, const WindowEvents& events) {
+        Tune tune = shown;
+        std::vector<TuneNote>& notes = tune.instruments[0].notes;
+        notes.erase(notes.begin());
+        events.save_asked(tune);
+        notes.insert(notes.begin(), {0, 24, 49, 0.8, 0});
+        events.save_asked(tune);
+    };
+    r = edited.run({"open", tune_path});
+    CHECK(r.code == 0);
+    CHECK(r.err.empty());
+    CHECK(r.out.find(" to quit\nsaved " + tune_path + ": 14 notes in 2 instruments\nsaved " + tune_path +
+                     ": 15 notes in 2 instruments\n") != std::string::npos);
+    FakeWindow reopened;
+    CHECK(reopened.run({"open", tune_path}).code == 0);
+    CHECK(reopened.tune.instruments.size() == 2);
+    if (reopened.tune.instruments.size() == 2) {
+        const std::vector<TuneNote>& notes = reopened.tune.instruments[0].notes;
+        CHECK(notes.size() == 8 && reopened.tune.instruments[1].notes.size() == 7);
+        if (!notes.empty()) {
+            CHECK(notes[0].start == 0 && notes[0].length == 24 && notes[0].pitch == 49 && notes[0].velocity == 0.8);
+        }
+        CHECK(reopened.tune.instruments[0].cutoff == 400.0 && !reopened.tune.instruments[1].cutoff);
+        CHECK(reopened.tune.instruments[1].osc1_wave == Wave::Triangle);
+        CHECK(reopened.tune.instruments[1].amp_attack == 0.02);
+        CHECK(reopened.tune.reverb == 0.8 && reopened.tune.tempo == 110.0 && !reopened.tune.delay);
+    }
+
+    // Every tune in tunes/ saved as it is plays as it did, to the byte.
+    for (const char* name : {"bass", "chords", "duet", "echo", "octaves", "room", "scale"}) {
+        const std::string typed = std::string(TUNES_DIR) + "/" + name + ".txt";
+        std::filesystem::copy_file(typed, tune_path, std::filesystem::copy_options::overwrite_existing);
+        CHECK(unchanged.run({"open", tune_path}).code == 0);
+        const std::string written = text_of(tune_path);
+        CHECK(written != text_of(typed));
+        CHECK(run({"render", typed, path}).code == 0);
+        CHECK(run({"render", tune_path, other_path}).code == 0);
+        CHECK(read_file(path) == read_file(other_path));
+        CHECK(unchanged.run({"open", tune_path}).code == 0);
+        CHECK(text_of(tune_path) == written);
+    }
+
+    // A tune of one note says so.
+    write_text(tune_path, "minisynth 1\ntempo 120\nbars 1\ninstrument\n  note 0 96 C4 0.5\nend\n");
+    r = unchanged.run({"open", tune_path});
+    CHECK(r.out.find(" to quit\nsaved " + tune_path + ": 1 note\n") != std::string::npos);
+    CHECK(text_of(tune_path) == "minisynth 1\ntempo 120\nbars 1\n\ninstrument\n  osc1_wave saw\n"
+                                "  amp_attack 0.005\n  amp_release 0.3\n\n  note 0 96 C4 0.5\nend\n");
+
+    // Where the file cannot be written it says why, and the window stays
+    // open: here a folder has taken the place of the file.
+    FakeWindow in_the_way;
+    in_the_way.then = [&tune_path](const Tune& shown, const WindowEvents& events) {
+        std::filesystem::remove(tune_path);
+        std::filesystem::create_directory(tune_path);
+        CHECK(!events.save_asked(shown));
+        events.note_added({0, 24, 60, 0.8, 0});
+    };
+    r = in_the_way.run({"open", tune_path});
+    CHECK(r.code == 0);
+    CHECK(r.err == "minisynth: could not save " + tune_path + ": the file could not be opened for writing\n");
+    CHECK(r.out.find("\nsaved ") == std::string::npos);
+    CHECK(r.out.find("added note 0 24 C4 0.8\n") != std::string::npos);
+    CHECK(std::filesystem::is_directory(tune_path));
+    std::filesystem::remove(tune_path);
+    std::filesystem::remove(path);
+    std::filesystem::remove(other_path);
 }
 
 void test_open_refuses_what_it_cannot_show(const std::string& tune_path, const std::string& dir) {
@@ -1917,6 +2024,84 @@ void test_open_refuses_what_it_cannot_show(const std::string& tune_path, const s
     CHECK(r.err == "minisynth: could not open a window: this program has none\n");
 }
 
+bool has_line(const std::string& text, const std::string& line) {
+    return ("\n" + text).find("\n" + line + "\n") != std::string::npos;
+}
+
+void test_help() {
+    const Run r = run({"--help"});
+    CHECK(r.code == 0);
+    CHECK(r.err.empty());
+    const Run short_form = run({"-h"});
+    CHECK(short_form.code == 0 && short_form.out == r.out && short_form.err.empty());
+
+    // The version is the one the build file gives the project: three
+    // numbers with dots between.
+    const std::string version = MINISYNTH_VERSION;
+    CHECK(std::count(version.begin(), version.end(), '.') == 2);
+    CHECK(version.find_first_not_of("0123456789.") == std::string::npos);
+    CHECK(r.out.find("minisynth " + version + ": ") == 0);
+
+    // Every command, as the usage lists them, and the help itself.
+    const std::string usage = run({"bogus"}).err;
+    CHECK(!usage.empty() && r.out.find(usage) != std::string::npos);
+    for (const char* command : {"sine <file.wav>", "square <file.wav>", "saw <file.wav>", "triangle <file.wav>",
+                                "render <tune.txt> <file.wav>", "open <tune.txt>", "info <file.wav>", "--help"}) {
+        CHECK(usage.find(std::string("minisynth ") + command) != std::string::npos);
+    }
+    // The usage alone says nothing of the tune file or the mouse.
+    CHECK(usage.find("tempo") == std::string::npos && usage.find("right click") == std::string::npos);
+
+    // Every word of the tune file, with its range and what it is without
+    // the line.
+    for (const char* row : {
+             "    minisynth 1  ", "    tempo <beats per minute>          20 to 400\n",
+             "    bars <count>                      the length of the loop: 1 to 64 bars of 4 beats\n",
+             "    delay <seconds> <feedback>  ", "0.001 to 2 seconds apart, each at 0 to\n", "0.9 of the level of the one before; none unless given\n",
+             "    reverb <seconds>  ", "takes 0.2 to 10 seconds to\n", "die away; none unless given\n",
+             "    instrument  ", "      osc1_wave <wave>                its wave: saw, square, triangle or sine; saw unless given\n",
+             "      highpass <Hz>                   a high-pass filter at 20 to 18000 Hz; none unless given\n",
+             "      cutoff <Hz>                     a low-pass filter at 20 to 18000 Hz; none unless given\n",
+             "      resonance <amount>  ", "0 to 1; only with a\n", "cutoff, and 0 unless given\n",
+             "      amp_attack <seconds>  ", "0.001 to 5; 0.005 unless given",
+             "      amp_release <seconds>  ", "0.001 to 5; 0.3\n",
+             "      note <start> <length> <pitch> <velocity>\n", "96 to a beat and 24 to a sixteenth",
+             "from C0 to B9 such as A4 or C#3", "    end  ", "up to 16 notes at once", "begins with # is a comment"}) {
+        CHECK(r.out.find(row) != std::string::npos);
+    }
+
+    // What the mouse and the keys do in the window.
+    CHECK(has_line(r.out, "    left click on an empty place      adds a note a sixteenth long, at velocity 0.8"));
+    CHECK(has_line(r.out, "    drag a note                       moves it, by sixteenths and from row to row"));
+    CHECK(has_line(r.out, "    drag the right end of a note      makes it longer or shorter, by sixteenths"));
+    CHECK(has_line(r.out, "    right click on a note             deletes it"));
+    CHECK(has_line(r.out, "    Ctrl+S                            writes the tune back to its file, without its comments"));
+    CHECK(has_line(r.out, "    Escape, or closing the window     quits without asking: changes that are not saved are lost"));
+    CHECK(has_line(r.out, "  a * at the end of the title says there are changes that are not saved"));
+
+    // No line is wider than a wide terminal, and none ends in a space.
+    std::istringstream lines(r.out);
+    for (std::string line; std::getline(lines, line);) {
+        CHECK(line.size() <= 150);
+        CHECK(line.empty() || line.back() != ' ');
+    }
+}
+
+// The tune file the help describes is the one the reader reads: a tune
+// with every line it lists, in an order of its own, is played.
+void test_a_tune_with_every_line_of_the_help_is_played(const std::string& path, const std::string& tune_path) {
+    write_text(tune_path, "minisynth 1\n# a comment\n\ninstrument\n  note 0 96 C4 0.5\n  amp_release 0.1\n"
+                          "  amp_attack 0.01\n  resonance 0.5\n  cutoff 900\n  highpass 60\n  osc1_wave square\n"
+                          "end\nreverb 0.5\nbars 1\ndelay 0.1 0.2\ntempo 100\n"
+                          "instrument\n  note 383 500 B9 1\n  note 0 1 C0 0\nend\n");
+    const Run r = run({"render", tune_path, path});
+    CHECK(r.code == 0);
+    CHECK(r.out.find("3 notes in 2 instruments, 1 cut off at the end of the loop, 1 bar at 100 beats per minute") !=
+          std::string::npos);
+    std::filesystem::remove(tune_path);
+    std::filesystem::remove(path);
+}
+
 void test_wrong_arguments(const std::string& path) {
     CHECK(run({"sine"}).code == 2);
     CHECK(run({"sine", path, "440", "1", "0.5", "48000", "extra"}).code == 2);
@@ -1941,6 +2126,8 @@ int main() {
     const std::string tune_path = dir + "/test_cli_tune.txt";
 
     test_no_arguments();
+    test_help();
+    test_a_tune_with_every_line_of_the_help_is_played(path, tune_path);
     test_defaults_are_440_hz_for_1_second(path, other_path);
     test_chosen_pitch(path);
     test_chosen_length(path);
@@ -1990,6 +2177,7 @@ int main() {
     std::filesystem::remove(path);
     test_render_refuses_a_bad_tune_and_writes_nothing(path, tune_path, dir);
     test_open_shows_the_tune_in_a_window(tune_path);
+    test_open_saves_the_tune_to_its_file(path, other_path, tune_path);
     test_open_refuses_what_it_cannot_show(tune_path, dir);
     test_wrong_arguments(path);
     test_unwritable_path(dir);

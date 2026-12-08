@@ -27,6 +27,8 @@ std::vector<TuneNote> added;
 std::vector<std::pair<TuneNote, TuneNote>> moved;
 std::vector<std::pair<TuneNote, TuneNote>> stretched;
 std::vector<std::pair<TuneNote, std::size_t>> deleted;  // with the number of notes then left
+std::vector<Tune> saved;  // the tunes it has asked to have saved
+bool save_works = true;   // what it is told became of each
 WindowEvents listener() {
     WindowEvents events;
     events.opened = [] { ++opened; };
@@ -34,6 +36,10 @@ WindowEvents listener() {
     events.note_moved = [](const TuneNote& from, const TuneNote& to) { moved.push_back({from, to}); };
     events.note_stretched = [](const TuneNote& from, const TuneNote& to) { stretched.push_back({from, to}); };
     events.note_deleted = [](const TuneNote& note, std::size_t left) { deleted.push_back({note, left}); };
+    events.save_asked = [](const Tune& tune) {
+        saved.push_back(tune);
+        return save_works;
+    };
     return events;
 }
 
@@ -338,6 +344,189 @@ void test_a_right_click_on_a_note_deletes_it() {
     if (deleted.size() == 1) CHECK(is_note(deleted[0].first, 96, 96, 64) && deleted[0].second == 1);
 }
 
+// A key pressed, with the modifier keys that are held.
+void push_key(SDL_Keycode key, Uint16 held = KMOD_NONE, Uint8 repeat = 0) {
+    SDL_Event event{};
+    event.type = SDL_KEYDOWN;
+    event.key.state = SDL_PRESSED;
+    event.key.repeat = repeat;
+    event.key.keysym.sym = key;
+    event.key.keysym.mod = held;
+    push(event);
+}
+
+void test_ctrl_s_asks_for_the_tune_to_be_saved() {
+    // Two instruments, a delay and a reverb: the window shows the first
+    // instrument, C4 and E4 in rows of 20 pixels with F5 at the top.
+    Tune tune = two_notes();
+    tune.tempo = 97.5;
+    tune.delay = TuneDelay{0.25, 0.5};
+    tune.reverb = 1.5;
+    tune.instruments.resize(2);
+    tune.instruments[1].osc1_wave = Wave::Sine;
+    tune.instruments[1].cutoff = 900.0;
+    tune.instruments[1].notes = {{48, 24, 36, 0.3, 0}};
+
+    push_key(SDLK_s, KMOD_LCTRL);                       // before anything is changed
+    push_click(56 + 242 * 2 + 70, 205);                 // adds a G4 on tick 216
+    push_click(60, 345, SDL_BUTTON_RIGHT);              // deletes the C4
+    push_key(SDLK_s);                                   // S alone
+    push_key(SDLK_s, KMOD_LSHIFT);
+    push_key(SDLK_a, KMOD_LCTRL);                       // Ctrl with another key
+    push_key(SDLK_s, KMOD_RCTRL);
+    push_key(SDLK_s, KMOD_RCTRL, 1);                    // the key held down
+    push_press(56 + 242 + 10, 265);                     // picks up the E4
+    push_motion(56 + 242 * 3 + 10, 305);                // two beats later, on D4
+    push_key(SDLK_s, KMOD_LCTRL | KMOD_LSHIFT);         // while it is being dragged
+    push_release(56 + 242 * 3 + 10, 305);
+    SDL_Event quit{};
+    quit.type = SDL_QUIT;
+    push(quit);
+
+    std::string error;
+    saved.clear();
+    CHECK(show_tune(tune, "test", listener(), error));
+    CHECK(saved.size() == 3);
+    if (saved.size() != 3) return;
+
+    // The first is the tune as it was given.
+    CHECK(saved[0].instruments.size() == 2);
+    CHECK(saved[0].instruments[0].notes.size() == 2);
+    // The second has what the mouse did since, in order.
+    const std::vector<TuneNote>& second = saved[1].instruments[0].notes;
+    CHECK(second.size() == 2);
+    if (second.size() == 2) {
+        CHECK(is_note(second[0], 96, 96, 64) && second[0].velocity == 0.5);
+        CHECK(is_note(second[1], 216, 24, 67) && second[1].velocity == 0.8);
+    }
+    // The third has the dragged note where it was at that moment.
+    const std::vector<TuneNote>& third = saved[2].instruments[0].notes;
+    CHECK(third.size() == 2);
+    if (third.size() == 2) {
+        CHECK(is_note(third[0], 216, 24, 67));
+        CHECK(is_note(third[1], 288, 96, 62));
+    }
+    // Everything the window does not show is as it was, each time.
+    for (const Tune& kept : saved) {
+        CHECK(kept.tempo == 97.5 && kept.bars == 1);
+        CHECK(kept.delay && kept.delay->seconds == 0.25 && kept.delay->feedback == 0.5);
+        CHECK(kept.reverb && *kept.reverb == 1.5);
+        CHECK(kept.instruments.size() == 2);
+        if (kept.instruments.size() != 2) continue;
+        CHECK(kept.instruments[0].osc1_wave == Wave::Saw && !kept.instruments[0].cutoff);
+        CHECK(kept.instruments[1].osc1_wave == Wave::Sine && kept.instruments[1].cutoff == 900.0);
+        CHECK(kept.instruments[1].notes.size() == 1 && is_note(kept.instruments[1].notes[0], 48, 24, 36));
+    }
+
+    // A tune that came with no instrument is given one for its notes.
+    push_click(60, 10);
+    push_key(SDLK_s, KMOD_LCTRL);
+    push(quit);
+    saved.clear();
+    CHECK(show_tune(Tune{}, "test", listener(), error));
+    CHECK(saved.size() == 1);
+    if (saved.size() == 1) {
+        CHECK(saved[0].instruments.size() == 1);
+        if (saved[0].instruments.size() == 1) CHECK(saved[0].instruments[0].notes.size() == 1);
+    }
+
+    // And a window nobody listens to takes the keys and stays open.
+    push_key(SDLK_s, KMOD_LCTRL);
+    push(quit);
+    CHECK(show_tune(two_notes(), "test", WindowEvents{}, error));
+    CHECK(SDL_HasEvent(SDL_QUIT) == SDL_FALSE);
+}
+
+// The title of the window that is open. There is only ever one.
+std::string window_title() {
+    for (Uint32 id = 1; id < 64; ++id) {
+        if (SDL_Window* window = SDL_GetWindowFromID(id)) return SDL_GetWindowTitle(window);
+    }
+    return "no window";
+}
+
+void push_exposed() {
+    SDL_Event exposed{};
+    exposed.type = SDL_WINDOWEVENT;
+    exposed.window.event = SDL_WINDOWEVENT_EXPOSED;
+    push(exposed);
+}
+
+void push_quit() {
+    SDL_Event quit{};
+    quit.type = SDL_QUIT;
+    push(quit);
+}
+
+// The title at each redraw, and what is done after each: the events of a
+// step are pushed once the redraw before it has been seen, so each step is
+// one redraw, and a step that changes no note asks for one.
+std::vector<std::string> titles;
+std::vector<void (*)()> steps;
+WindowEvents title_listener(WindowEvents events) {
+    events.redrawn = [] {
+        const std::size_t step = titles.size();
+        titles.push_back(window_title());
+        if (step < steps.size()) steps[step]();
+    };
+    return events;
+}
+
+void test_the_title_has_a_star_while_there_are_changes_not_saved() {
+    // two_notes() is C4 and E4 in one bar: rows of 20 pixels with F5 at the
+    // top, and 242 pixels to a beat after a keyboard of 56.
+    steps = {
+        [] { push_click(56 + 242 * 2 + 70, 205); },                    // adds a G4
+        [] { save_works = false; push_key(SDLK_s, KMOD_LCTRL); push_exposed(); },
+        [] { save_works = true; push_key(SDLK_s, KMOD_LCTRL); push_exposed(); },
+        [] { push_click(56 + 242 * 2 + 70, 205, SDL_BUTTON_RIGHT); },  // deletes the G4
+        [] { push_click(56 + 242 * 2 + 70, 205); },                    // and adds it again
+        [] { push_press(56 + 242 + 10, 265); push_motion(56 + 242 * 3 + 10, 305); },  // drags the E4
+        [] { push_motion(56 + 242 + 10, 265); },                       // back to where it was
+        [] { push_motion(56 + 242 * 3 + 10, 305); push_release(56 + 242 * 3 + 10, 305); },
+        [] { push_key(SDLK_s, KMOD_LCTRL); push_exposed(); },
+        [] { push_quit(); },
+    };
+    titles.clear();
+    saved.clear();
+    moved.clear();
+    push_exposed();
+    std::string error;
+    CHECK(show_tune(two_notes(), "a tune.txt", title_listener(listener()), error));
+    save_works = true;
+
+    const std::string plain = "a tune.txt";
+    const std::string starred = "a tune.txt *";
+    CHECK(std::string(kUnsavedMark) == " *");
+    CHECK(titles.size() == 10);
+    if (titles.size() == 10) {
+        CHECK(titles[0] == plain);    // as it was opened
+        CHECK(titles[1] == starred);  // a note added
+        CHECK(titles[2] == starred);  // a save that failed
+        CHECK(titles[3] == plain);    // a save that worked
+        CHECK(titles[4] == starred);  // a note deleted
+        CHECK(titles[5] == plain);    // the same note back: the notes are the saved ones
+        CHECK(titles[6] == starred);  // in the middle of a drag
+        CHECK(titles[7] == plain);    // dragged back
+        CHECK(titles[8] == starred);  // dragged away and put down
+        CHECK(titles[9] == plain);    // saved again
+    }
+    CHECK(saved.size() == 3);
+    CHECK(moved.size() == 1);
+    if (saved.size() == 3) CHECK(saved[2].instruments[0].notes.size() == 3);
+
+    // With nobody to save the tune, Ctrl+S leaves the star.
+    steps = {
+        [] { push_key(SDLK_s, KMOD_LCTRL); push_exposed(); },
+        [] { push_quit(); },
+    };
+    titles.clear();
+    push_click(56 + 242 * 2 + 70, 205);
+    CHECK(show_tune(two_notes(), "a tune.txt", title_listener(WindowEvents{}), error));
+    CHECK(titles.size() == 2);
+    if (titles.size() == 2) CHECK(titles[0] == starred && titles[1] == starred);
+}
+
 // What the window is told to do each time it says it has been redrawn.
 int redrawn = 0;
 std::vector<SDL_Event> after_redraw;  // pushed after that many redraws, one each
@@ -462,6 +651,8 @@ int main() {
     test_dragging_a_note_moves_it();
     test_dragging_the_right_edge_of_a_note_stretches_it();
     test_a_right_click_on_a_note_deletes_it();
+    test_ctrl_s_asks_for_the_tune_to_be_saved();
+    test_the_title_has_a_star_while_there_are_changes_not_saved();
     test_movements_that_are_waiting_are_redrawn_once();
     test_says_why_when_no_window_can_be_opened();
     test_refuses_a_window_nobody_can_see();

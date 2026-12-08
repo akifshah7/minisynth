@@ -91,3 +91,26 @@ bool parse_tune(const std::string& text, Tune& tune, std::string& error);
 
 // The same for the file at `path`.
 bool read_tune(const std::string& path, Tune& tune, std::string& error);
+
+// The text of a tune file for the tune, which parse_tune reads back as the
+// same tune: every number is written so that it is read as the value it
+// was. The tune must be one that could have been read: it has an
+// instrument, and its values are within their ranges.
+//
+// The tempo and the bars come first, then the delay and the reverb if the
+// tune has them, then the instruments in their order. Each instrument gets
+// its osc1_wave, amp_attack and amp_release whatever they are, a highpass
+// and a cutoff only if it has them, since either line would change the
+// sound of an instrument without, and a resonance with its cutoff. Its
+// notes follow, sorted by start, then pitch, and those that are the same in
+// both in the order they are in.
+//
+// Comments, a byte-order mark and Windows line endings are not kept, so the
+// text of a file that was typed is not the text it had. The text of a file
+// that was written by this is: reading it and writing it again gives the
+// same bytes.
+std::string tune_as_text(const Tune& tune);
+
+// Writes that text to the file at `path`, in place of what was there. On
+// failure returns false and puts the reason in `error`.
+bool write_tune(const std::string& path, const Tune& tune, std::string& error);

@@ -52,6 +52,12 @@ bool parse_whole(const std::string& text, long long& value) {
     return true;
 }
 
+// The order the notes of an instrument are kept and written in: by start,
+// then pitch.
+bool in_file_order(const TuneNote& a, const TuneNote& b) {
+    return a.start != b.start ? a.start < b.start : a.pitch < b.pitch;
+}
+
 std::string quoted(const std::string& text) {
     return "\"" + text + "\"";
 }
@@ -352,10 +358,7 @@ private:
         }
 
         for (Instrument& instrument : tune_.instruments) {
-            std::stable_sort(instrument.notes.begin(), instrument.notes.end(),
-                             [](const TuneNote& a, const TuneNote& b) {
-                                 return a.start != b.start ? a.start < b.start : a.pitch < b.pitch;
-                             });
+            std::stable_sort(instrument.notes.begin(), instrument.notes.end(), in_file_order);
         }
         return true;
     }
@@ -415,4 +418,55 @@ bool read_tune(const std::string& path, Tune& tune, std::string& error) {
         return false;
     }
     return parse_tune(text, tune, error);
+}
+
+std::string tune_as_text(const Tune& tune) {
+    std::string text = "minisynth 1\n";
+    text += "tempo " + number_as_text(tune.tempo) + "\n";
+    text += "bars " + std::to_string(tune.bars) + "\n";
+    if (tune.delay) {
+        text += "delay " + number_as_text(tune.delay->seconds) + " " +
+                number_as_text(tune.delay->feedback) + "\n";
+    }
+    if (tune.reverb) text += "reverb " + number_as_text(*tune.reverb) + "\n";
+
+    for (const Instrument& instrument : tune.instruments) {
+        text += "\ninstrument\n";
+        for (const WaveName& known : kWaveNames) {
+            if (known.wave == instrument.osc1_wave) text += std::string("  osc1_wave ") + known.name + "\n";
+        }
+        if (instrument.highpass) text += "  highpass " + number_as_text(*instrument.highpass) + "\n";
+        if (instrument.cutoff) {
+            text += "  cutoff " + number_as_text(*instrument.cutoff) + "\n";
+            text += "  resonance " + number_as_text(instrument.resonance) + "\n";
+        }
+        text += "  amp_attack " + number_as_text(instrument.amp_attack) + "\n";
+        text += "  amp_release " + number_as_text(instrument.amp_release) + "\n";
+
+        std::vector<TuneNote> notes = instrument.notes;
+        std::stable_sort(notes.begin(), notes.end(), in_file_order);
+        if (!notes.empty()) text += "\n";
+        for (const TuneNote& note : notes) {
+            text += "  note " + std::to_string(note.start) + " " + std::to_string(note.length) + " " +
+                    note_name(note.pitch) + " " + number_as_text(note.velocity) + "\n";
+        }
+        text += "end\n";
+    }
+    return text;
+}
+
+bool write_tune(const std::string& path, const Tune& tune, std::string& error) {
+    const std::string text = tune_as_text(tune);
+    std::ofstream file(path, std::ios::binary | std::ios::trunc);
+    if (!file) {
+        error = "the file could not be opened for writing";
+        return false;
+    }
+    file.write(text.data(), static_cast<std::streamsize>(text.size()));
+    file.close();
+    if (file.fail()) {
+        error = "the file could not be written";
+        return false;
+    }
+    return true;
 }
