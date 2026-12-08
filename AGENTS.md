@@ -5,3 +5,4 @@
 - This machine is offline. Nothing can be installed or downloaded; `LIBRARIES.md` lists what is here.
 - There is no real screen and no sound card. Start anything that opens a window under `xvfb-run -a`, and anything that plays sound with `SDL_AUDIODRIVER=dummy`.
 - Do not read files outside this folder, including saved command output under `~/.local`. If output was cut off, run the command again with less output (`| head`, `| tail`, `| grep`).
+- Before every reply ends, `scratch/` must be empty again and nothing you started may still be running: no test, benchmark or stress program left in the background, and no data files left behind. A file left there, or still being written, spoils the whole session.
